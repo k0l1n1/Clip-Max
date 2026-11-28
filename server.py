@@ -1442,6 +1442,11 @@ def index_page():
             <span>GitHub Repository</span>
           </a>
 
+          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 shadow-sm">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span class="font-bold">Auto Push: ON</span>
+          </div>
+
           <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/5 border border-white/10 text-neutral-300">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span>Live Sync 60fps</span>
@@ -1449,7 +1454,7 @@ def index_page():
         </div>
       </div>
 
-      <!-- Center Hero: Luxury Input & Quick Launch -->
+      <!-- Center Hero: Luxury Input & Make Clips -->
       <div class="my-auto max-w-3xl mx-auto w-full z-10 py-8">
         <div class="text-center mb-6">
           <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/10 via-amber-500/10 to-indigo-500/10 border border-white/10 text-[11px] font-mono text-neutral-300 mb-3 shadow-inner">
@@ -1475,27 +1480,6 @@ def index_page():
               placeholder="Paste a Twitch, Kick or YouTube stream link (e.g. https://twitch.tv/tarik or https://kick.com/adinross)"
               onkeydown="if(event.key==='Enter') makeClipsFromHome()"
               class="w-full text-sm md:text-base text-white placeholder-neutral-500 focus:outline-none bg-transparent font-medium" />
-          </div>
-
-          <!-- Quick Creator Pills Row -->
-          <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
-            <span class="text-neutral-500 text-[11px] font-bold uppercase tracking-wider shrink-0">Quick Start:</span>
-            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/tarik'; makeClipsFromHome();"
-              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
-              <span>🎯</span><span>Tarik</span>
-            </button>
-            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/jason'; makeClipsFromHome();"
-              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
-              <span>⚡</span><span>JasonTheWeen</span>
-            </button>
-            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/jynxzi'; makeClipsFromHome();"
-              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
-              <span>🎮</span><span>Jynxzi</span>
-            </button>
-            <button onclick="document.getElementById('home-input-link').value='https://kick.com/adinross'; makeClipsFromHome();"
-              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
-              <span>🔥</span><span>Adin Ross</span>
-            </button>
           </div>
 
           <!-- Bottom Action Bar -->
@@ -3004,7 +2988,11 @@ def index_page():
             </div>
 
             <!-- Header Action Icons -->
-            <div class="flex items-center gap-2 text-neutral-400 shrink-0">
+            <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
+              <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono text-emerald-300 font-bold cursor-pointer hover:bg-emerald-500/15 transition" title="Auto-push is active for this session">
+                <input type="checkbox" checked class="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer" />
+                <span>Auto Push: ON</span>
+              </label>
               <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
               </a>
