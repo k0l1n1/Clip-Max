@@ -29,12 +29,6 @@
     "handle": "xQc",
     "avatar": "https://unavatar.io/twitch/xQc"
   },
-  "typicalgamer": {
-    "name": "typicalgamer",
-    "platform": "twitch",
-    "handle": "typicalgamer",
-    "avatar": "https://unavatar.io/twitch/typicalgamer"
-  },
   "lacy": {
     "name": "lacy",
     "platform": "twitch",
@@ -44,7 +38,7 @@
   "jasontheween": {
     "name": "jasontheween",
     "platform": "twitch",
-    "handle": "https://twitch.tv/jasontheween",
+    "handle": "https://www.twitch.tv/jasontheween",
     "avatar": "https://unavatar.io/twitch/jasontheween"
   }
 }

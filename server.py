@@ -1318,57 +1318,86 @@ def index_page():
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Clip Max - Viral Shorts Studio</title>
+  <title>Clip Max - Viral Shorts Broadcast Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
-    body { background-color: #09090b; color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .custom-scroll::-webkit-scrollbar { width: 5px; }
-    .custom-scroll::-webkit-scrollbar-thumb { background: #27272a; border-radius: 3px; }
-    .hero-radial {
-      background: radial-gradient(ellipse at 50% 25%, rgba(255, 255, 255, 0.9) 0%, rgba(244, 244, 245, 1) 70%);
+    body { background-color: #070709; color: #f4f4f5; font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+    .hero-glow {
+      background: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.12) 0%, rgba(244, 63, 94, 0.05) 35%, rgba(7, 7, 9, 0.98) 75%);
+    }
+    .glass-card {
+      background: rgba(18, 18, 22, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .glass-card-hover {
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .glass-card-hover:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      transform: translateY(-2px);
+    }
+    .live-badge-glow {
+      box-shadow: 0 0 14px rgba(239, 35, 60, 0.85);
     }
   </style>
 </head>
-<body class="h-screen flex overflow-hidden select-none bg-black text-white">
+<body class="h-screen flex overflow-hidden select-none bg-[#070709] text-white font-sans antialiased">
 
-  <!-- LEFT SIDEBAR: Clip Max Brand + Creators Hub -->
-  <aside class="w-64 bg-[#0a0a0a] border-r border-[#27272a] flex flex-col p-3 space-y-3 shrink-0 overflow-y-auto custom-scroll">
+  <!-- LEFT SIDEBAR: Broadcast Suite Brand + Creators Hub -->
+  <aside class="w-64 bg-[#0a0a0d] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
     
     <!-- Brand Header -->
     <div class="flex items-center justify-between px-2 pt-1 pb-1">
       <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-white flex items-center justify-center text-black text-base shadow-md shadow-white/10 font-black">
-          ⚡
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-500 p-[1.5px] shadow-lg shadow-rose-500/20">
+          <div class="w-full h-full bg-black rounded-[10px] flex items-center justify-center text-white font-black text-sm">
+            ⚡
+          </div>
         </div>
-        <span class="font-black text-white text-base tracking-tight">Clip Max</span>
+        <div class="flex flex-col">
+          <div class="flex items-center gap-1.5">
+            <span class="font-black text-white text-base tracking-tight">Clip Max</span>
+            <span class="text-[9px] uppercase tracking-widest font-black px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-300 border border-amber-400/20">PRO</span>
+          </div>
+          <span class="text-[10px] font-mono text-neutral-400 font-medium tracking-tight">BROADCAST SUITE</span>
+        </div>
       </div>
-      <button class="text-neutral-500 hover:text-white transition p-1" title="Toggle sidebar">
-        <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 14H5V7h6v10zm8 0h-6V7h6v10z"/></svg>
-      </button>
+      <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="System Online"></div>
     </div>
 
-    <!-- Home Button (Pure White active) -->
+    <!-- Home Button -->
     <button onclick="switchView('HOME')" id="nav-btn-home"
-      class="w-full bg-white hover:bg-neutral-200 text-black font-bold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-lg shadow-white/10 transition cursor-pointer">
+      class="w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer">
       <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-      <span class="text-sm font-bold tracking-tight">Home</span>
+      <span class="text-sm font-extrabold tracking-tight">Home Hub</span>
     </button>
 
     <!-- All Videos Button with Count Badge -->
     <button onclick="switchView('ALL')" id="nav-btn-all"
-      class="w-full bg-[#121214] hover:bg-[#1c1c20] text-neutral-300 font-medium px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-[#27272a]">
+      class="w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-300 font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10">
       <div class="flex items-center gap-3">
         <svg class="w-5 h-5 fill-neutral-400" viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>
-        <span class="font-semibold text-sm">All videos</span>
+        <span class="font-semibold text-sm">All Sessions</span>
       </div>
-      <span id="all-videos-count-badge" class="font-mono text-xs bg-[#27272a] text-neutral-200 font-bold px-2.5 py-0.5 rounded-full">0</span>
+      <span id="all-videos-count-badge" class="font-mono text-xs bg-white/10 text-neutral-200 font-bold px-2.5 py-0.5 rounded-full border border-white/10">0</span>
     </button>
 
     <!-- Creators Section -->
     <div class="pt-2 space-y-2">
-      <div class="px-2 text-neutral-400 text-xs font-semibold tracking-wide">
-        Creators
+      <div class="px-2 text-neutral-400 text-[11px] font-bold tracking-wider uppercase flex items-center justify-between">
+        <span>Active Creators</span>
+        <span class="text-[10px] font-mono text-neutral-500">DVR MULTI</span>
       </div>
 
       <!-- Dynamic Creators List -->
@@ -1378,127 +1407,156 @@ def index_page():
 
       <!-- + New Creator Button -->
       <button onclick="openNewCreatorModal()"
-        class="w-full text-left px-2.5 py-2.5 rounded-xl text-sm font-semibold text-white hover:bg-[#18181b] transition flex items-center gap-3.5 cursor-pointer group">
-        <div class="w-7 h-7 rounded-full border border-neutral-600 flex items-center justify-center text-neutral-400 group-hover:border-white group-hover:text-white transition">
-          <span class="text-sm font-light leading-none mb-0.5">⊕</span>
+        class="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-300 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.05] hover:border-white/10 transition flex items-center gap-3 cursor-pointer group">
+        <div class="w-6 h-6 rounded-lg bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 group-hover:border-white group-hover:text-white transition">
+          <span class="text-sm font-light leading-none mb-0.5">+</span>
         </div>
-        <span>New creator</span>
+        <span>Add Live Creator</span>
       </button>
     </div>
 
   </aside>
 
   <!-- MAIN VIEW CONTAINER -->
-  <main class="flex-1 flex flex-col overflow-hidden relative">
+  <main class="flex-1 flex flex-col overflow-hidden relative bg-[#070709]">
 
     <!-- ========================================== -->
-    <!-- VIEW 1: HOME (Exact match to user image) -->
+    <!-- VIEW 1: HOME (Ultra-Premium Broadcast Hub) -->
     <!-- ========================================== -->
-    <div id="view-home" class="flex-1 overflow-y-auto custom-scroll bg-white text-neutral-900 flex flex-col justify-between p-6 md:p-8 relative hero-radial">
+    <div id="view-home" class="flex-1 overflow-y-auto custom-scroll bg-[#070709] text-white flex flex-col justify-between p-6 md:p-10 relative hero-glow">
       
       <!-- Top Bar: Title & Social Buttons -->
       <div class="flex items-center justify-between z-10">
         <div>
-          <h1 class="text-xl md:text-2xl font-black text-neutral-950 tracking-tight">Home</h1>
-          <p class="text-xs md:text-sm text-neutral-500 font-medium">Good morning. <span id="home-creator-count">4</span> creators.</p>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xl md:text-2xl font-black text-white tracking-tight">Broadcast Control Room</h1>
+            <span class="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">ACTIVE SUITE</span>
+          </div>
+          <p class="text-xs md:text-sm text-neutral-400 font-medium mt-0.5">Autonomous chat velocity spikes (<span class="font-mono text-amber-300 font-bold">1.82x</span>) &bull; Multi-stream DVR &bull; <span id="home-creator-count">4</span> creators tracked.</p>
         </div>
 
         <div class="flex items-center gap-3">
-          <a href="https://github.com/k0l1n1/Clipper" target="_blank"
-            class="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-neutral-200 text-neutral-800 hover:bg-neutral-50 shadow-sm transition">
+          <a href="https://github.com/k0l1n1/Clip-Max" target="_blank"
+            class="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#121216] border border-white/10 text-neutral-200 hover:bg-neutral-800 shadow-sm transition">
             <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-            <span>Star on GitHub</span>
+            <span>GitHub Repository</span>
           </a>
 
-          <a href="https://github.com/k0l1n1/Clipper" target="_blank"
-            class="flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold bg-black hover:bg-neutral-800 text-white shadow-md shadow-black/10 transition">
-            <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg>
-            <span>Follow me</span>
-          </a>
+          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/5 border border-white/10 text-neutral-300">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span>Live Sync 60fps</span>
+          </div>
         </div>
       </div>
 
-      <!-- Center Hero: Input & Make Clips -->
-      <div class="my-auto max-w-2xl mx-auto w-full z-10 py-6">
-        <h2 class="text-3xl md:text-4xl font-black text-neutral-950 tracking-tight text-center">
-          What do you want to clip today?
-        </h2>
-        <p class="text-neutral-500 text-xs md:text-sm text-center mt-2 mb-6 font-medium">
-          Paste a link or drop in videos. You get captioned shorts back.
-        </p>
+      <!-- Center Hero: Luxury Input & Quick Launch -->
+      <div class="my-auto max-w-3xl mx-auto w-full z-10 py-8">
+        <div class="text-center mb-6">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/10 via-amber-500/10 to-indigo-500/10 border border-white/10 text-[11px] font-mono text-neutral-300 mb-3 shadow-inner">
+            <span class="text-rose-400 font-bold">● REC</span>
+            <span>Ultra-Premium AI Video Clipping &bull; 9:16 Vertical Subtitles</span>
+          </div>
+          <h2 class="text-3xl md:text-5xl font-black text-white tracking-tight">
+            What do you want to clip today?
+          </h2>
+          <p class="text-neutral-400 text-xs md:text-sm mt-2 font-medium">
+            Paste a Twitch, Kick, or YouTube live stream or video link. You get captioned 9:16 vertical shorts back instantly.
+          </p>
+        </div>
 
-        <!-- Main Input Card with Drag & Drop -->
+        <!-- Main Input Card with Drag & Drop (Frosted Obsidian Glass) -->
         <div id="drop-zone"
-          class="bg-white rounded-3xl border border-neutral-200/90 shadow-2xl shadow-black/5 p-4 flex flex-col gap-3 transition-all">
+          class="glass-card rounded-3xl p-5 flex flex-col gap-4 transition-all shadow-[0_25px_60px_rgba(0,0,0,0.8)] border border-white/10 hover:border-white/20">
           
           <!-- Input Row -->
-          <div class="flex items-center gap-3 px-2 pt-1 pb-1">
+          <div class="flex items-center gap-3.5 px-3 py-2 bg-black/40 rounded-2xl border border-white/[0.06] focus-within:border-white/30 transition">
             <svg class="w-5 h-5 text-neutral-400 shrink-0 fill-current" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
             <input id="home-input-link" type="text"
-              placeholder="Paste a YouTube, Twitch or Kick video link"
+              placeholder="Paste a Twitch, Kick or YouTube stream link (e.g. https://twitch.tv/tarik or https://kick.com/adinross)"
               onkeydown="if(event.key==='Enter') makeClipsFromHome()"
-              class="w-full text-sm md:text-base text-neutral-900 placeholder-neutral-400 focus:outline-none bg-transparent font-medium" />
+              class="w-full text-sm md:text-base text-white placeholder-neutral-500 focus:outline-none bg-transparent font-medium" />
+          </div>
+
+          <!-- Quick Creator Pills Row -->
+          <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+            <span class="text-neutral-500 text-[11px] font-bold uppercase tracking-wider shrink-0">Quick Start:</span>
+            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/tarik'; makeClipsFromHome();"
+              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
+              <span>🎯</span><span>Tarik</span>
+            </button>
+            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/jason'; makeClipsFromHome();"
+              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
+              <span>⚡</span><span>JasonTheWeen</span>
+            </button>
+            <button onclick="document.getElementById('home-input-link').value='https://twitch.tv/jynxzi'; makeClipsFromHome();"
+              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
+              <span>🎮</span><span>Jynxzi</span>
+            </button>
+            <button onclick="document.getElementById('home-input-link').value='https://kick.com/adinross'; makeClipsFromHome();"
+              class="px-3 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition flex items-center gap-1.5 shrink-0 cursor-pointer">
+              <span>🔥</span><span>Adin Ross</span>
+            </button>
           </div>
 
           <!-- Bottom Action Bar -->
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-neutral-100">
-            <div class="flex items-center gap-2 flex-wrap">
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
+            <div class="flex items-center gap-2.5 flex-wrap">
               
               <!-- Upload Video Button -->
               <input type="file" id="file-uploader" accept="video/*" class="hidden" onchange="handleFileUpload(event)" />
               <button onclick="document.getElementById('file-uploader').click()"
-                class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer">
+                class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
                 <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
-                <span>Upload video</span>
+                <span>Upload Video</span>
               </button>
 
               <!-- Creator Selector Dropdown -->
               <div class="relative">
                 <select id="home-select-creator"
-                  class="px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer border-0 outline-none appearance-none pr-6">
+                  class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none appearance-none pr-7">
                   <option value="">👤 No creator ⌵</option>
                 </select>
               </div>
 
               <!-- Options Button (Quality, Threshold, Whisper) -->
               <button onclick="toggleOptionsDrawer()"
-                class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer">
+                class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
                 <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-                <span>Options</span>
+                <span>Tuning & Whisper</span>
               </button>
             </div>
 
-            <!-- Make Clips Button -->
+            <!-- Make Clips Button (Pearl Titanium Sheen) -->
             <div class="flex items-center gap-3">
-              <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop a video file here</span>
+              <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop video file</span>
               <button onclick="makeClipsFromHome()"
-                class="bg-black hover:bg-neutral-800 text-white font-bold px-5 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-lg shadow-black/20 transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
-                <span>✂</span><span>Make clips</span>
+                class="bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-6 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-[0_0_25px_rgba(255,255,255,0.25)] hover:shadow-[0_0_35px_rgba(255,255,255,0.4)] transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
+                <span class="text-sm">✂</span><span>Make Clips</span>
               </button>
             </div>
           </div>
 
           <!-- Options Drawer -->
-          <div id="options-drawer" class="hidden pt-3 border-t border-neutral-100 grid grid-cols-3 gap-3 text-xs">
-            <div class="bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
-              <span class="block text-neutral-500 font-semibold mb-1">Quality:</span>
-              <select id="home-opt-quality" class="w-full bg-white border border-neutral-200 rounded-lg p-1 font-mono text-neutral-800">
-                <option value="720p60,720p,best">720p60</option>
-                <option value="480p30,480p,best">480p</option>
-                <option value="1080p60,1080p,best">1080p60</option>
-                <option value="best">Best</option>
+          <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-3 gap-3 text-xs">
+            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
+              <span class="block text-neutral-400 font-semibold mb-1">Stream Quality:</span>
+              <select id="home-opt-quality" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white">
+                <option value="720p60,720p,best">720p60 (Recommended)</option>
+                <option value="480p30,480p,best">480p (Fastest)</option>
+                <option value="1080p60,1080p,best">1080p60 (High Res)</option>
+                <option value="best">Best Source</option>
               </select>
             </div>
-            <div class="bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
-              <span class="block text-neutral-500 font-semibold mb-1">Min Spike:</span>
-              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-white border border-neutral-200 rounded-lg p-1 font-mono text-neutral-800" />
+            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
+              <span class="block text-neutral-400 font-semibold mb-1">Min Chat Messages:</span>
+              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white" />
             </div>
-            <div class="bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
-              <span class="block text-neutral-500 font-semibold mb-1">Whisper:</span>
-              <select id="home-opt-model" class="w-full bg-white border border-neutral-200 rounded-lg p-1 font-mono text-neutral-800">
-                <option value="tiny">Tiny (Fastest)</option>
-                <option value="base">Base</option>
-                <option value="small">Small</option>
+            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
+              <span class="block text-neutral-400 font-semibold mb-1">Whisper Subtitles:</span>
+              <select id="home-opt-model" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white">
+                <option value="tiny">Tiny (Fastest 9:16)</option>
+                <option value="base">Base (Balanced)</option>
+                <option value="small">Small (High Accuracy)</option>
               </select>
             </div>
           </div>
@@ -1507,31 +1565,43 @@ def index_page():
 
       </div>
 
-      <!-- Bottom 4 Stat Cards Row -->
+      <!-- Bottom 4 Stat Cards Row (Luxury Metallic Glass) -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto w-full z-10 pt-4">
         
-        <div class="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-sm flex flex-col gap-1.5">
-          <div class="w-7 h-7 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-900 font-bold text-xs">((•))</div>
-          <div id="stat-recording" class="text-2xl font-black text-neutral-900">0</div>
-          <div class="text-xs font-semibold text-neutral-400">Recording now</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <div class="w-7 h-7 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 font-bold text-xs">((•))</div>
+            <span class="text-[10px] font-mono text-neutral-500">DVR POOL</span>
+          </div>
+          <div id="stat-recording" class="text-3xl font-black text-white">0</div>
+          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Recording Now</div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-sm flex flex-col gap-1.5">
-          <div class="w-7 h-7 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-900 font-bold text-xs">✂</div>
-          <div id="stat-clips-today" class="text-2xl font-black text-neutral-900">0</div>
-          <div class="text-xs font-semibold text-neutral-400">Clips today</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <div class="w-7 h-7 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 font-bold text-xs">✂</div>
+            <span class="text-[10px] font-mono text-neutral-500">9:16 SHORTS</span>
+          </div>
+          <div id="stat-clips-today" class="text-3xl font-black text-white">0</div>
+          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Clips Today</div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-sm flex flex-col gap-1.5">
-          <div class="w-7 h-7 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-900 font-bold text-xs">✈</div>
-          <div class="text-2xl font-black text-neutral-900">0</div>
-          <div class="text-xs font-semibold text-neutral-400">Posted today</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <div class="w-7 h-7 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold text-xs">⚡</div>
+            <span class="text-[10px] font-mono text-neutral-500">THRESHOLD</span>
+          </div>
+          <div class="text-3xl font-black text-white">1.82x</div>
+          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Spike Multiplier</div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-sm flex flex-col gap-1.5">
-          <div class="w-7 h-7 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-900 font-bold text-xs">⏱</div>
-          <div class="text-2xl font-black text-neutral-900">0</div>
-          <div class="text-xs font-semibold text-neutral-400">Waiting to post</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <div class="w-7 h-7 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold text-xs">⏱</div>
+            <span class="text-[10px] font-mono text-neutral-500">READY</span>
+          </div>
+          <div class="text-3xl font-black text-white">0</div>
+          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Waiting to Post</div>
         </div>
 
       </div>
@@ -1539,47 +1609,51 @@ def index_page():
     </div>
 
     <!-- ============================================================== -->
-    <!-- VIEW 2: STREAMER PROFILE & STUDIO (Live Stream + 9:16 Player) -->
+    <!-- VIEW 2: STREAMER PROFILE & STUDIO (Broadcast Control Room)    -->
     <!-- ============================================================== -->
-    <div id="view-streamer" class="hidden flex-1 flex flex-col overflow-hidden bg-[#09090b]">
+    <div id="view-streamer" class="hidden flex-1 flex flex-col overflow-hidden bg-[#070709]">
 
-      <!-- Streamer Profile Header Bar -->
-      <div class="px-6 py-2.5 bg-[#0a0a0a] border-b border-[#27272a] flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-3">
-          <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png"
-            class="w-9 h-9 rounded-full object-cover border-2 border-white shadow-md" />
+      <!-- Streamer Profile Director Header Bar -->
+      <div class="px-6 py-3 bg-[#0a0a0d] border-b border-white/[0.08] flex items-center justify-between shrink-0 shadow-lg z-10">
+        <div class="flex items-center gap-3.5">
+          <div class="relative">
+            <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png"
+              class="w-10 h-10 rounded-full object-cover border-2 border-white/80 shadow-[0_0_15px_rgba(255,255,255,0.2)]" />
+            <div class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-black"></div>
+          </div>
           <div>
-            <div class="flex items-center gap-2">
-              <h2 id="streamer-name-header" class="text-sm font-bold text-white tracking-wide">Streamer Profile</h2>
-              <span id="streamer-live-badge" class="hidden bg-[#ef233c] text-white font-black text-[10px] px-2 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse">LIVE</span>
-              <span id="streamer-platform-header" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-neutral-800 text-white uppercase border border-neutral-700">TWITCH</span>
-              <div id="streamer-status-pill" class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-neutral-900 text-neutral-300 border border-neutral-800">
+            <div class="flex items-center gap-2.5">
+              <h2 id="streamer-name-header" class="text-base font-black text-white tracking-wide">Streamer Profile</h2>
+              <!-- Exact Red Live Badge from user attachment -->
+              <span id="streamer-live-badge" class="hidden bg-[#ef233c] text-white font-black text-[11px] px-2.5 py-0.5 rounded uppercase tracking-widest live-badge-glow animate-pulse border border-red-400/50">LIVE</span>
+              <span id="streamer-platform-header" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-white/10 text-white uppercase border border-white/15">TWITCH</span>
+              <div id="streamer-status-pill" class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.04] text-neutral-300 border border-white/10">
                 <span class="w-2 h-2 rounded-full bg-neutral-600"></span>
                 <span>Standby</span>
               </div>
             </div>
-            <p id="streamer-url-header" class="text-[11px] text-neutral-400 font-mono truncate max-w-sm">No active stream</p>
+            <p id="streamer-url-header" class="text-[11px] text-neutral-400 font-mono truncate max-w-sm mt-0.5">No active stream</p>
           </div>
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap">
           <!-- Manual Clip Action Button -->
           <button id="btn-manual-clip-streamer" onclick="triggerManualClip()"
-            class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-1.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-md shadow-white/10 transition">
+            class="bg-white hover:bg-neutral-100 text-black font-extrabold px-4 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)] transition active:scale-95">
             <span class="text-sm">✂️</span>
             <span id="label-clip-button">Cut Clip Now (Manual)</span>
           </button>
 
           <!-- Custom Range Recording (Point A -> Point B) -->
           <button id="btn-custom-rec-start" onclick="toggleCustomRecording()"
-            class="bg-[#18181b] hover:bg-[#27272a] text-neutral-200 hover:text-white border border-[#27272a] hover:border-neutral-500 font-bold px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-md transition"
+            class="bg-[#18181e] hover:bg-[#22222a] text-neutral-200 hover:text-white border border-rose-500/30 hover:border-rose-500/60 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(244,63,94,0.15)] transition"
             title="Record custom video from Point A to Point B in the background">
-            <span class="w-2 h-2 rounded-full bg-red-600"></span>
+            <span class="w-2 h-2 rounded-full bg-rose-500"></span>
             <span id="label-custom-rec">⏺ Custom Record (A ➔ B)</span>
           </button>
           
           <button id="btn-custom-rec-stop" onclick="toggleCustomRecording()"
-            class="hidden bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-lg shadow-red-600/30 transition animate-pulse"
+            class="hidden bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(244,63,94,0.6)] transition animate-pulse"
             title="Click to stop and save custom video segment (Point B)">
             <span class="w-2 h-2 rounded-full bg-white animate-ping"></span>
             <span id="label-custom-rec-stop">⏹ Stop & Save Segment (00:00)</span>
@@ -1587,17 +1661,17 @@ def index_page():
 
           <!-- Start / Stop Primary Watcher -->
           <button id="btn-streamer-start" onclick="startStreamerWatcher()"
-            class="bg-neutral-100 hover:bg-white text-black font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer">
+            class="bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.3)] active:scale-95">
             ▶ Start Recording
           </button>
           <button id="btn-streamer-stop" onclick="stopWatcher()"
-            class="hidden bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer border border-neutral-600">
+            class="hidden bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer border border-neutral-600 shadow-md">
             ⏹ Stop Recording
           </button>
 
           <!-- Remove Creator Button -->
           <button id="btn-remove-streamer" onclick="removeCurrentCreator()"
-            class="text-neutral-400 hover:text-white border border-neutral-800 hover:border-neutral-600 px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer" title="Remove this creator">
+            class="text-neutral-400 hover:text-red-400 border border-white/10 hover:border-red-500/30 px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer" title="Remove this creator">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             <span>Remove</span>
           </button>
@@ -1607,17 +1681,21 @@ def index_page():
       <!-- Studio Body Grid -->
       <div class="flex-1 p-6 grid grid-cols-1 xl:grid-cols-12 gap-6 overflow-y-auto custom-scroll">
 
-        <!-- Left Column: Live Stream Player & Chat Frequency (7.5 cols) -->
+        <!-- Left Column: Live Stream Player & Chat Frequency (8 cols) -->
         <div class="xl:col-span-8 flex flex-col gap-5">
           
-          <!-- Stream Video Embed -->
-          <div class="bg-[#121214] border border-[#27272a] rounded-2xl overflow-hidden shadow-xl flex flex-col">
-            <div class="px-4 py-2 bg-[#09090b] border-b border-[#27272a] flex items-center justify-between text-xs">
+          <!-- Stream Video Embed (Broadcast Monitor Bezel) -->
+          <div class="glass-card rounded-2xl overflow-hidden shadow-2xl flex flex-col border border-white/10">
+            <div class="px-4 py-2 bg-[#09090b] border-b border-white/[0.08] flex items-center justify-between text-xs">
               <span class="text-neutral-300 font-medium flex items-center gap-2">
                 <span id="player-live-dot" class="w-2 h-2 rounded-full bg-neutral-600"></span>
-                <span>Live Stream Feed</span>
+                <span class="font-bold tracking-tight">Live Broadcast Feed</span>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 text-neutral-400 border border-white/10">60 FPS</span>
               </span>
-              <span id="elapsed-timer" class="font-mono text-white text-xs font-bold">00:00:00</span>
+              <div class="flex items-center gap-3">
+                <span class="text-[10px] font-mono text-neutral-400">TIMECODE:</span>
+                <span id="elapsed-timer" class="font-mono text-white text-xs font-bold tracking-wider">00:00:00</span>
+              </div>
             </div>
 
             <div class="relative w-full aspect-video bg-black flex items-center justify-center">
@@ -1629,53 +1707,59 @@ def index_page():
             </div>
           </div>
 
-          <!-- Real-Time Chat Frequency Chart -->
-          <div class="bg-[#121214] border border-[#27272a] rounded-2xl p-4 shadow-xl flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
+          <!-- Real-Time Chat Frequency Radar Chart with Prominent Formula -->
+          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 border border-white/10">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center gap-2.5">
                 <span class="text-base">📈</span>
-                <h3 class="font-semibold text-xs text-neutral-200">Chat Velocity (10s Buckets)</h3>
-                <span id="chat-live-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-neutral-900 text-neutral-200 border border-neutral-700">
+                <h3 class="font-bold text-xs text-white tracking-wide uppercase">Chat Velocity Radar</h3>
+                <span id="chat-live-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/5 text-neutral-200 border border-white/10">
                   <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
                   <span id="chat-live-channel">Live Chat</span>
                 </span>
               </div>
+
+              <!-- Spike Formula Display Pill (Exact Match to user requirements: 1.82x Multiplier) -->
               <div class="flex items-center gap-3 text-xs font-mono text-[11px]">
+                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700/80 shadow-sm">
+                  <span class="text-amber-400 font-bold">⚡ Spike Formula:</span>
+                  <span class="text-white font-semibold">Current 10s ≥ 1.82 × 3-min Median</span>
+                </div>
                 <div class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-white"></span><span class="text-neutral-400">Msgs</span></div>
                 <div class="flex items-center gap-1"><span class="w-3 h-0.5 bg-neutral-400"></span><span class="text-neutral-400">Median</span></div>
                 <div class="flex items-center gap-1"><span class="w-3 h-0.5 bg-neutral-500"></span><span class="text-neutral-400">Spike</span></div>
               </div>
             </div>
-            <div class="h-40 w-full"><canvas id="chatChart"></canvas></div>
+            <div class="h-44 w-full"><canvas id="chatChart"></canvas></div>
           </div>
 
           <!-- Terminal Activity Log -->
-          <div class="bg-[#121214] border border-[#27272a] rounded-2xl p-3.5 shadow-xl flex flex-col gap-2">
-            <div class="flex items-center justify-between text-xs text-neutral-400 border-b border-[#27272a] pb-1.5">
-              <span class="font-medium text-neutral-200">Activity Log</span>
+          <div class="glass-card rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2 border border-white/10">
+            <div class="flex items-center justify-between text-xs text-neutral-400 border-b border-white/[0.08] pb-1.5">
+              <span class="font-bold text-neutral-200 uppercase tracking-wider text-[11px]">Director Activity Log</span>
               <span class="font-mono text-[10px] text-neutral-500">Auto-scrolling</span>
             </div>
-            <div id="log-box" class="h-24 overflow-y-auto font-mono text-xs text-neutral-300 space-y-1 custom-scroll bg-black p-2 rounded-xl border border-neutral-800">
-              <div class="text-neutral-500">[System] Clip Max Studio ready.</div>
+            <div id="log-box" class="h-24 overflow-y-auto font-mono text-xs text-neutral-300 space-y-1 custom-scroll bg-black/60 p-2.5 rounded-xl border border-white/[0.06]">
+              <div class="text-neutral-500">[System] Clip Max Broadcast Studio Pro online. Ready to clip.</div>
             </div>
           </div>
 
         </div>
 
-        <!-- Right Column: 9:16 Vertical Video Player (4.5 cols) -->
+        <!-- Right Column: 9:16 Vertical Video Player (4 cols) -->
         <div class="xl:col-span-4 flex flex-col gap-5">
           
-          <div class="bg-[#121214] border border-[#27272a] rounded-2xl p-4 shadow-xl flex flex-col gap-3">
+          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 border border-white/10">
             <div class="flex items-center justify-between">
-              <h3 class="font-semibold text-xs text-neutral-200 flex items-center gap-2">
+              <h3 class="font-bold text-xs text-white flex items-center gap-2 uppercase tracking-wide">
                 <span>🎬</span>
                 <span>9:16 Vertical Player</span>
               </h3>
               <span id="preview-badge" class="text-xs font-mono text-neutral-400 truncate max-w-[160px]">Select a clip</span>
             </div>
 
-            <!-- Vertical Video Container (9:16) -->
-            <div class="relative w-full aspect-[9/16] max-h-[400px] bg-black rounded-2xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-2xl">
+            <!-- Vertical Video Container (9:16 Smartphone Bezel) -->
+            <div class="relative w-full aspect-[9/16] max-h-[400px] bg-black rounded-2xl border-2 border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-2xl">
               <video id="clip-player" playsinline class="w-full h-full object-contain hidden"></video>
 
               <div id="player-placeholder" class="text-center p-6 text-neutral-500 flex flex-col items-center gap-2">
@@ -1699,7 +1783,7 @@ def index_page():
               </div>
             </div>
 
-            <!-- Full Media Player Controls Bar matching reference -->
+            <!-- Full Media Player Controls Bar -->
             <div id="replay-controls" class="hidden flex flex-col gap-2 pt-1">
               
               <!-- Seekbar & Time Display -->
@@ -1710,7 +1794,7 @@ def index_page():
                 <span id="time-duration">0:00</span>
               </div>
 
-              <!-- Playback Control Icons matching reference bottom bar -->
+              <!-- Playback Control Icons -->
               <div class="flex items-center justify-between px-2 pt-0.5">
                 <button onclick="shuffleClip()" title="Shuffle" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
                   <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
@@ -1726,7 +1810,7 @@ def index_page():
 
                 <!-- Center Glowing Play/Pause White Circle -->
                 <button onclick="togglePlay()" id="btn-main-play" title="Play/Pause"
-                  class="w-11 h-11 rounded-full bg-white hover:bg-neutral-200 text-black hover:scale-105 active:scale-95 transition-transform flex items-center justify-center shadow-lg shadow-white/10 cursor-pointer">
+                  class="w-11 h-11 rounded-full bg-white hover:bg-neutral-200 text-black hover:scale-105 active:scale-95 transition-transform flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.3)] cursor-pointer">
                   <span id="main-play-icon" class="text-base font-bold ml-0.5">▶</span>
                 </button>
 
@@ -1746,11 +1830,11 @@ def index_page():
             </div>
 
             <!-- Download Action Links -->
-            <div id="clip-actions" class="hidden flex items-center justify-between gap-2 pt-1 border-t border-neutral-800">
-              <a id="btn-download-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-xl text-center font-medium transition">
+            <div id="clip-actions" class="hidden flex items-center justify-between gap-2 pt-1 border-t border-white/[0.08]">
+              <a id="btn-download-video" href="#" download class="flex-1 bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs py-2 rounded-xl text-center font-bold transition">
                 ⬇ Video (.mp4)
               </a>
-              <a id="btn-download-srt" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-xl text-center font-medium transition">
+              <a id="btn-download-srt" href="#" download class="flex-1 bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs py-2 rounded-xl text-center font-bold transition">
                 ⬇ Subtitles (.srt)
               </a>
             </div>
@@ -1758,12 +1842,12 @@ def index_page():
           </div>
 
           <!-- Generated Clips List for this Streamer -->
-          <div class="bg-[#121214] border border-[#27272a] rounded-2xl p-4 shadow-xl flex flex-col gap-3 flex-1">
-            <div class="flex items-center justify-between border-b border-[#27272a] pb-2">
+          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 flex-1 border border-white/10">
+            <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
               <div class="flex items-center gap-2">
                 <span>📁</span>
-                <h3 id="clips-heading" class="font-semibold text-xs text-neutral-200">Clips</h3>
-                <span id="filtered-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-neutral-800 text-neutral-300 border border-neutral-700">0</span>
+                <h3 id="clips-heading" class="font-bold text-xs text-white uppercase tracking-wider">Creator Clips</h3>
+                <span id="filtered-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/10 text-neutral-200 border border-white/10">0</span>
               </div>
               <span id="current-creator-filter-label" class="text-xs font-mono text-neutral-400">Creator Clips</span>
             </div>
@@ -1780,49 +1864,49 @@ def index_page():
     </div>
 
     <!-- ============================================================== -->
-    <!-- VIEW 3: ALL VIDEOS (Matching user reference layout)            -->
+    <!-- VIEW 3: ALL VIDEOS / SESSIONS (Cinematic Studio Pro Grid)       -->
     <!-- ============================================================== -->
-    <div id="view-all-videos" class="hidden flex-1 overflow-y-auto custom-scroll bg-white text-neutral-900 p-6 md:p-8 flex flex-col gap-6">
+    <div id="view-all-videos" class="hidden flex-1 overflow-y-auto custom-scroll bg-[#070709] text-white p-6 md:p-8 flex flex-col gap-6 hero-glow">
 
       <!-- Top Input Card with Options & Drop support -->
       <div id="all-drop-zone"
-        class="bg-white rounded-3xl border border-neutral-200/90 shadow-xl shadow-black/5 p-4 flex flex-col gap-3">
+        class="glass-card rounded-3xl p-5 flex flex-col gap-4 shadow-2xl border border-white/10">
         
         <!-- Input Row -->
-        <div class="flex items-center gap-3 px-2 pt-1 pb-1">
+        <div class="flex items-center gap-3 px-3 py-2 bg-black/40 rounded-2xl border border-white/[0.06] focus-within:border-white/30 transition">
           <svg class="w-5 h-5 text-neutral-400 shrink-0 fill-current" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
           <input id="all-input-link" type="text"
-            placeholder="Paste a YouTube, Twitch or Kick video link"
+            placeholder="Paste a Twitch, Kick or YouTube video link to cut clips across any stream"
             onkeydown="if(event.key==='Enter') makeClipsFromAllVideos()"
-            class="w-full text-sm md:text-base text-neutral-900 placeholder-neutral-400 focus:outline-none bg-transparent font-medium" />
+            class="w-full text-sm md:text-base text-white placeholder-neutral-500 focus:outline-none bg-transparent font-medium" />
         </div>
 
         <!-- Action Bar -->
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-neutral-100">
-          <div class="flex items-center gap-2 flex-wrap">
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
+          <div class="flex items-center gap-2.5 flex-wrap">
             <button onclick="document.getElementById('file-uploader').click()"
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer">
+              class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
-              <span>Upload video</span>
+              <span>Upload Video</span>
             </button>
 
             <select id="all-select-creator"
-              class="px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer border-0 outline-none">
+              class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none">
               <option value="">👤 No creator ⌵</option>
             </select>
 
             <button onclick="toggleOptionsDrawer()"
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition cursor-pointer">
+              class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
               <span>Options</span>
             </button>
           </div>
 
           <div class="flex items-center gap-3">
-            <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop a video file here</span>
+            <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop video file</span>
             <button onclick="makeClipsFromAllVideos()"
-              class="bg-black hover:bg-neutral-800 text-white font-bold px-5 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-lg shadow-black/20 transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
-              <span>✂</span><span>Make clips</span>
+              class="bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-6 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-[0_0_25px_rgba(255,255,255,0.25)] hover:shadow-[0_0_35px_rgba(255,255,255,0.4)] transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
+              <span>✂</span><span>Make Clips</span>
             </button>
           </div>
         </div>
@@ -2042,16 +2126,19 @@ def index_page():
       const homeBtn = document.getElementById('nav-btn-home');
       const allBtn = document.getElementById('nav-btn-all');
 
+      const activeBtnClass = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer";
+      const inactiveBtnClass = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10";
+
       if (viewName === 'HOME') {
         homeView.classList.remove('hidden');
         streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = "w-full bg-white text-black font-bold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-lg shadow-white/10 transition cursor-pointer";
-        allBtn.className = "w-full bg-[#121214] hover:bg-[#1c1c20] text-neutral-300 font-medium px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-[#27272a]";
+        homeBtn.className = activeBtnClass;
+        allBtn.className = inactiveBtnClass;
       } else if (viewName === 'STREAMER') {
         homeView.classList.add('hidden');
         streamerView.classList.remove('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = "w-full bg-[#121214] hover:bg-[#1c1c20] text-neutral-300 font-bold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-[#27272a]";
-        allBtn.className = "w-full bg-[#121214] hover:bg-[#1c1c20] text-neutral-300 font-medium px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-[#27272a]";
+        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
+        allBtn.className = inactiveBtnClass;
 
         if (creatorData) {
           setupStreamerProfile(creatorData);
@@ -2063,8 +2150,8 @@ def index_page():
         const allVideosView = document.getElementById('view-all-videos');
         if (allVideosView) allVideosView.classList.remove('hidden');
 
-        homeBtn.className = "w-full bg-[#121214] hover:bg-[#1c1c20] text-neutral-300 font-bold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-[#27272a]";
-        allBtn.className = "w-full bg-white text-black font-bold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-lg shadow-white/10";
+        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
+        allBtn.className = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)]";
         activeCreator = 'ALL';
         renderAllVideosView();
       }
@@ -2429,8 +2516,8 @@ def index_page():
       container.innerHTML = creators.map(c => {
         const isSelected = (currentView === 'STREAMER' && (activeCreator || '').toLowerCase() === c.name.toLowerCase());
         const activeClass = isSelected
-          ? 'bg-[#27272a] text-white shadow-sm'
-          : 'text-neutral-400 hover:text-white hover:bg-[#18181b]';
+          ? 'bg-white/10 text-white shadow-[0_0_15px_rgba(255,255,255,0.08)] border border-white/15'
+          : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
 
         return `
           <div onclick="onSidebarCreatorClick('${escapeHtml(c.name)}')"
@@ -2451,20 +2538,20 @@ def index_page():
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${c.is_custom_recording ? `
-                <span class="bg-red-700 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse flex items-center gap-1" title="Custom recording in progress (Point A to Point B)">
+                <span class="bg-rose-700 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse flex items-center gap-1 font-mono" title="Custom recording in progress (Point A to Point B)">
                   <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>A➔B
                 </span>
               ` : ''}
               ${c.is_recording ? `
-                <span class="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse flex items-center gap-1" title="Recording & clipping in progress">
+                <span class="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-[0_0_10px_rgba(239,35,60,0.8)] animate-pulse flex items-center gap-1 font-mono" title="Recording & clipping in progress">
                   <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>REC
                 </span>
               ` : (c.is_live ? `
-                <span class="bg-[#ef233c] text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse flex items-center gap-1">
+                <span class="bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider shadow-[0_0_12px_rgba(239,35,60,0.85)] animate-pulse flex items-center gap-1 font-mono border border-red-400/50">
                   LIVE
                 </span>
               ` : '')}
-              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-300 bg-neutral-900 border border-neutral-800 px-1.5 py-0.5 rounded-full">${c.clip_count}</span>` : ''}
+              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-300 bg-white/10 border border-white/10 px-1.5 py-0.5 rounded-full">${c.clip_count}</span>` : ''}
               <button onclick="event.stopPropagation(); removeCreator('${escapeHtml(c.name)}')"
                 title="Remove creator"
                 class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
@@ -2871,82 +2958,81 @@ def index_page():
 
       if (!allSessionsData || allSessionsData.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-16 bg-neutral-50 rounded-3xl border border-neutral-200">
+          <div class="text-center py-16 glass-card rounded-3xl border border-white/10">
             <span class="text-4xl opacity-40">🎬</span>
-            <p class="text-sm font-semibold text-neutral-600 mt-2">No recorded videos yet.</p>
-            <p class="text-xs text-neutral-400 mt-0.5">Paste a link above or upload a video to generate clips.</p>
+            <p class="text-base font-bold text-white mt-2">No recorded broadcast sessions yet.</p>
+            <p class="text-xs text-neutral-400 mt-1">Paste a stream link above or start monitoring creators to generate clips.</p>
           </div>
         `;
         return;
       }
 
       container.innerHTML = allSessionsData.map(session => `
-        <div class="bg-neutral-50/70 border border-neutral-200/90 rounded-3xl p-4 md:p-5 shadow-sm space-y-4">
+        <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
           
-          <!-- Session Header Card (matching reference) -->
-          <div class="bg-white rounded-2xl border border-neutral-200/90 p-3 shadow-sm flex items-center justify-between">
-            <div class="flex items-center gap-3.5 overflow-hidden">
-              <div class="relative w-28 md:w-36 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-sm cursor-pointer group"
+          <!-- Session Header Card (Cinematic Studio Header) -->
+          <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex items-center justify-between">
+            <div class="flex items-center gap-4 overflow-hidden">
+              <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
                    onclick="openReviewModal('${session.recording_url || session.clips[0].url}', '${session.clips[0].srt_url || ''}', '${escapeHtml(session.title)}')">
                 <img src="${session.thumb}" onerror="this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(session.streamer)}&background=18181b&color=ffffff'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
-                  <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow z-10 animate-pulse">
+                  <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
                   </span>
                 ` : ''}
-                <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow">
+                <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
                   ${session.duration.split(' ')[0]}
                 </span>
-                <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
+                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
                   ▶ Review
                 </div>
               </div>
               <div class="overflow-hidden">
-                <div class="flex items-center gap-2 truncate">
+                <div class="flex items-center gap-2.5 truncate">
                   ${session.is_live ? `
-                    <span class="bg-[#ef233c] text-white font-black text-[10px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse shrink-0">
+                    <span class="bg-[#ef233c] text-white font-black text-[10px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow animate-pulse shrink-0 border border-red-400/50">
                       LIVE
                     </span>
                   ` : ''}
-                  <h3 class="font-black text-sm md:text-base text-neutral-950 truncate">${escapeHtml(session.title)}</h3>
+                  <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
-                <p class="text-xs text-neutral-500 font-medium truncate mt-0.5">
-                  ${session.streamer} &bull; ${session.category || (session.platform ? session.platform.toUpperCase() : 'Twitch')} &bull; ${session.duration} &bull; ${session.clip_count} clips &bull; made today
+                <p class="text-xs text-neutral-400 font-medium truncate mt-1">
+                  <span class="text-white font-bold">${session.streamer}</span> &bull; <span class="font-mono text-amber-300">${session.category || (session.platform ? session.platform.toUpperCase() : 'Twitch')}</span> &bull; ${session.duration} &bull; <span class="text-white font-bold">${session.clip_count} clips</span> &bull; recorded today
                 </p>
               </div>
             </div>
 
             <!-- Header Action Icons -->
-            <div class="flex items-center gap-2 text-neutral-500 shrink-0">
-              <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-neutral-900 hover:bg-neutral-100 rounded-xl transition cursor-pointer">
+            <div class="flex items-center gap-2 text-neutral-400 shrink-0">
+              <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
               </a>
-              <button onclick="deleteSessionVideos('${escapeHtml(session.streamer)}')" title="Delete video list (keeps creator)" class="p-2 hover:text-red-500 hover:bg-neutral-100 rounded-xl transition cursor-pointer">
+              <button onclick="deleteSessionVideos('${escapeHtml(session.streamer)}')" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
-              <input type="checkbox" checked class="w-4 h-4 rounded accent-black ml-1 cursor-pointer" />
             </div>
           </div>
 
-          <!-- Horizontal Grid of 9:16 Shorts Cards (matching reference) -->
+          <!-- Horizontal Grid of 9:16 Shorts Cards (Cinematic Studio Cards) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             ${session.clips.map(c => `
               <div onclick="openReviewModal('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.headline)}')"
-                class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-md hover:shadow-2xl border border-neutral-200/90 cursor-pointer group bg-black transition-all hover:scale-[1.02]">
+                class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
                 <video src="${c.url}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
 
                 <!-- Top-Left High-Contrast Score Badge (e.g. 85, 90) -->
                 <div class="absolute top-2.5 left-2.5 z-10 pointer-events-none">
-                  <span class="bg-black text-white border border-white/30 font-black text-xs px-2 py-0.5 rounded-lg shadow-md tracking-tight">
+                  <span class="bg-black/90 text-white border border-white/30 font-black text-xs px-2 py-0.5 rounded-lg shadow-md tracking-tight">
                     ${c.score}
                   </span>
                 </div>
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
-                  <span class="bg-white/95 text-neutral-900 font-bold text-[11px] px-2 py-0.5 rounded-md shadow-md font-mono">
+                  <span class="bg-white text-black font-bold text-[11px] px-2 py-0.5 rounded-md shadow-md font-mono">
                     ${c.duration_str}
                   </span>
                 </div>
