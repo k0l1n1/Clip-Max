@@ -8,20 +8,12 @@ venv/
 env/
 ENV/
 
-# Recordings and raw streams
-rec/*
-!rec/.gitkeep
+# Media binaries
+*.mp4
 *.ts
 *.mkv
-
-# Video binaries (keep directories via .gitkeep)
-clips/**/*.mp4
-clips/*.mp4
-clips/**/*.title
-clips/*.title
-clips/**/*.srt
-clips/*.srt
-!clips/**/.gitkeep
+*.srt
+*.title
 
 # System & IDE files
 .DS_Store

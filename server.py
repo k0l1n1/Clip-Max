@@ -68,31 +68,6 @@ REC_DIR.mkdir(parents=True, exist_ok=True)
 CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
 
-# Migrate any clips or recordings found inside the app folder to the outside directory
-try:
-    legacy_clips = WORKSPACE_DIR / "clips"
-    if legacy_clips.exists():
-        for item in legacy_clips.iterdir():
-            if item.is_dir():
-                dest_dir = CLIPS_DIR / item.name
-                dest_dir.mkdir(parents=True, exist_ok=True)
-                for f in item.iterdir():
-                    if f.is_file() and not (dest_dir / f.name).exists():
-                        shutil.move(str(f), str(dest_dir / f.name))
-            elif item.is_file() and item.name != ".gitkeep":
-                dest_file = CLIPS_DIR / item.name
-                if not dest_file.exists():
-                    shutil.move(str(item), str(dest_file))
-    legacy_rec = WORKSPACE_DIR / "rec"
-    if legacy_rec.exists():
-        for f in legacy_rec.iterdir():
-            if f.is_file() and f.name != ".gitkeep":
-                dest_file = REC_DIR / f.name
-                if not dest_file.exists():
-                    shutil.move(str(f), str(dest_file))
-except Exception as _e:
-    print(f"[Storage Migration] Warning: {_e}")
-
 # Mount static files for /clips, /rec, and /static so HTML5 video players support HTTP 206 Range requests
 app.mount("/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
 app.mount("/rec", StaticFiles(directory=str(REC_DIR)), name="rec")
