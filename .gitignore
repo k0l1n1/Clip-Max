@@ -17,6 +17,10 @@ rec/*
 # Video binaries (keep directories via .gitkeep)
 clips/**/*.mp4
 clips/*.mp4
+clips/**/*.title
+clips/*.title
+clips/**/*.srt
+clips/*.srt
 !clips/**/.gitkeep
 
 # System & IDE files

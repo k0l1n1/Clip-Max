@@ -1,0 +1,95 @@
+import urllib.request
+import json
+import time
+
+BASE_URL = "http://127.0.0.1:8000"
+
+def req(path, method="GET", data=None):
+    url = f"{BASE_URL}{path}"
+    headers = {"Content-Type": "application/json"} if data else {}
+    body = json.dumps(data).encode("utf-8") if data else None
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+    except Exception as e:
+        return 0, str(e)
+
+def run_tests():
+    print("=== STARTING FULL API INTEGRATION TEST ===")
+    
+    # 1. Test GET /api/status
+    code, res = req("/api/status")
+    print(f"1. GET /api/status: code={code}, creators={len(res.get('creators', []))}, clips={len(res.get('clips', []))}")
+    assert code == 200, f"Expected 200, got {code}"
+    
+    # 2. Test POST /api/creators (Add new test creator)
+    test_creator = "testbot_verify"
+    code, res = req("/api/creators", method="POST", data={
+        "name": test_creator,
+        "platform": "twitch",
+        "handle": "testbot_verify"
+    })
+    print(f"2. POST /api/creators: code={code}, res={res}")
+    assert code in (200, 400), f"Unexpected status {code}"
+
+    # 3. Test POST /api/creators/select
+    code, res = req("/api/creators/select", method="POST", data={"name": test_creator})
+    print(f"3. POST /api/creators/select: code={code}, res={res}")
+    assert code == 200
+
+    # 4. Test POST /api/custom-record/start
+    code, res = req("/api/custom-record/start", method="POST", data={"target": test_creator})
+    print(f"4. POST /api/custom-record/start: code={code}, res={res}")
+    assert code == 200
+
+    # 5. Check status custom_rec_active
+    time.sleep(1)
+    code, res = req("/api/status")
+    creator_obj = next((c for c in res["creators"] if c["name"] == test_creator), None)
+    print(f"5. GET /api/status during custom rec: is_custom_rec={creator_obj.get('is_custom_recording') if creator_obj else False}")
+    assert creator_obj and creator_obj.get("is_custom_recording") is True
+
+    # 6. Test POST /api/custom-record/stop
+    code, res = req("/api/custom-record/stop", method="POST", data={"target": test_creator})
+    print(f"6. POST /api/custom-record/stop: code={code}, res={res}")
+    assert code == 200
+
+    # 7. Test POST /api/clip-now when not watching (should return 400 or proper feedback)
+    code, res = req("/api/clip-now", method="POST", data={"target": test_creator})
+    print(f"7. POST /api/clip-now: code={code}, res={res}")
+    assert code in (200, 400)
+
+    # 8. Test POST /api/clips/title with existing clip
+    status_code, status_res = req("/api/status")
+    clips = status_res.get("clips", [])
+    if clips:
+        first_clip = clips[0]
+        code, res = req("/api/clips/title", method="POST", data={
+            "clip_url": first_clip["url"],
+            "title": "UPDATED VERIFIED HEADLINE TITLE"
+        })
+        print(f"8. POST /api/clips/title: code={code}, res={res}")
+        assert code == 200
+
+    # 9. Test POST /api/stop
+    code, res = req("/api/stop", method="POST", data={"target": test_creator})
+    print(f"9. POST /api/stop: code={code}, res={res}")
+    assert code == 200
+
+    # 10. Test DELETE /api/videos/session/{streamer}
+    code, res = req(f"/api/videos/session/{test_creator}", method="DELETE")
+    print(f"10. DELETE /api/videos/session: code={code}, res={res}")
+    assert code == 200
+
+    # 11. Test DELETE /api/creators/{name}
+    code, res = req(f"/api/creators/{test_creator}", method="DELETE")
+    print(f"11. DELETE /api/creators/{test_creator}: code={code}, res={res}")
+    assert code == 200
+
+    print("=== ALL 11 API TESTS PASSED SUCCESSFULLY! ===")
+
+if __name__ == "__main__":
+    run_tests()
