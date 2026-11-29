@@ -2866,23 +2866,21 @@ def index_page():
 
     async function removeCreator(name) {
       if (!name) return;
-      if (!confirm(`Are you sure you want to remove creator "${name}"?`)) return;
+      // Automatically remove creator without confirmation or notification
+      allCreatorsData = allCreatorsData.filter(c => c.name.toLowerCase() !== name.toLowerCase());
+      updateSidebarCreators(allCreatorsData);
+      if (activeCreator === name) {
+        switchView('HOME');
+      }
 
       try {
-        const res = await fetch(`/api/creators/${encodeURIComponent(name)}`, {
+        await fetch(`/api/creators/${encodeURIComponent(name)}`, {
           method: 'DELETE'
         });
-        const data = await res.json();
-        if (res.ok) {
-          if (activeCreator === name) {
-            switchView('HOME');
-          }
-          pollStatus();
-        } else {
-          alert(`Error: ${data.detail || 'Could not remove creator'}`);
-        }
+        pollStatus();
       } catch (err) {
-        alert("Error removing creator: " + err);
+        console.error("Error removing creator:", err);
+        pollStatus();
       }
     }
 
@@ -2893,36 +2891,43 @@ def index_page():
     }
 
     async function deleteSessionVideos(streamerName) {
-      if (!confirm(`Delete all recorded videos for '${streamerName}'? The creator will NOT be deleted.`)) return;
+      if (!streamerName) return;
+      // Automatically remove session videos without confirmation or notification
+      allSessionsData = allSessionsData.filter(s => s.streamer.toLowerCase() !== streamerName.toLowerCase());
+      renderAllVideosView();
+
       try {
-        const res = await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
+        await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
           method: 'DELETE'
         });
-        const data = await res.json();
-        if (res.ok) {
-          pollStatus();
-        } else {
-          alert(`Error: ${data.detail || 'Could not delete video list'}`);
-        }
+        pollStatus();
       } catch (err) {
-        alert("Error deleting video list: " + err);
+        console.error("Error deleting video list:", err);
+        pollStatus();
       }
     }
 
     async function deleteSingleClip(clipUrl) {
-      if (!confirm("Delete this video clip?")) return;
+      if (!clipUrl) return;
+      // Automatically remove single clip without confirmation or notification
+      allClipsData = allClipsData.filter(c => c.url !== clipUrl);
+      allSessionsData.forEach(s => {
+        if (s.clips) {
+          s.clips = s.clips.filter(c => c.url !== clipUrl);
+          s.clip_count = s.clips.length;
+        }
+      });
+      renderClipsList();
+      renderAllVideosView();
+
       try {
-        const res = await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
+        await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
           method: 'DELETE'
         });
-        const data = await res.json();
-        if (res.ok) {
-          pollStatus();
-        } else {
-          alert(`Error: ${data.detail || 'Could not delete clip'}`);
-        }
+        pollStatus();
       } catch (err) {
-        alert("Error deleting clip: " + err);
+        console.error("Error deleting clip:", err);
+        pollStatus();
       }
     }
 
@@ -3150,20 +3155,28 @@ def index_page():
 
     async function deleteModalClip() {
       if (!currentModalVideoUrl) return;
-      if (!confirm("Are you sure you want to delete this clip?")) return;
+      // Automatically remove modal clip without confirmation or notification
+      const urlToDelete = currentModalVideoUrl;
+      closeReviewModal();
+
+      allClipsData = allClipsData.filter(c => c.url !== urlToDelete);
+      allSessionsData.forEach(s => {
+        if (s.clips) {
+          s.clips = s.clips.filter(c => c.url !== urlToDelete);
+          s.clip_count = s.clips.length;
+        }
+      });
+      renderClipsList();
+      renderAllVideosView();
+
       try {
-        const res = await fetch(`/api/clips/${encodeURIComponent(currentModalVideoUrl)}`, {
+        await fetch(`/api/clips/${encodeURIComponent(urlToDelete)}`, {
           method: 'DELETE'
         });
-        const data = await res.json();
-        if (res.ok) {
-          closeReviewModal();
-          pollStatus();
-        } else {
-          alert(`Error: ${data.detail || 'Could not delete clip'}`);
-        }
+        pollStatus();
       } catch (err) {
-        alert("Error deleting clip: " + err);
+        console.error("Error deleting clip:", err);
+        pollStatus();
       }
     }
 
