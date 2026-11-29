@@ -56,13 +56,42 @@ app.add_middleware(
 )
 
 WORKSPACE_DIR = Path(__file__).resolve().parent
-REC_DIR = WORKSPACE_DIR / "rec"
-CLIPS_DIR = WORKSPACE_DIR / "clips"
+# Dedicated recordings directory outside the app folder (on Desktop):
+RECORDINGS_BASE_DIR = (WORKSPACE_DIR.parent / "Recordings").resolve()
+REC_DIR = RECORDINGS_BASE_DIR / "rec"
+CLIPS_DIR = RECORDINGS_BASE_DIR / "clips"
 STATIC_DIR = WORKSPACE_DIR / "static"
 CREATORS_FILE = WORKSPACE_DIR / "creators.json"
-REC_DIR.mkdir(exist_ok=True)
-CLIPS_DIR.mkdir(exist_ok=True)
+
+RECORDINGS_BASE_DIR.mkdir(parents=True, exist_ok=True)
+REC_DIR.mkdir(parents=True, exist_ok=True)
+CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
+
+# Migrate any clips or recordings found inside the app folder to the outside directory
+try:
+    legacy_clips = WORKSPACE_DIR / "clips"
+    if legacy_clips.exists():
+        for item in legacy_clips.iterdir():
+            if item.is_dir():
+                dest_dir = CLIPS_DIR / item.name
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                for f in item.iterdir():
+                    if f.is_file() and not (dest_dir / f.name).exists():
+                        shutil.move(str(f), str(dest_dir / f.name))
+            elif item.is_file() and item.name != ".gitkeep":
+                dest_file = CLIPS_DIR / item.name
+                if not dest_file.exists():
+                    shutil.move(str(item), str(dest_file))
+    legacy_rec = WORKSPACE_DIR / "rec"
+    if legacy_rec.exists():
+        for f in legacy_rec.iterdir():
+            if f.is_file() and f.name != ".gitkeep":
+                dest_file = REC_DIR / f.name
+                if not dest_file.exists():
+                    shutil.move(str(f), str(dest_file))
+except Exception as _e:
+    print(f"[Storage Migration] Warning: {_e}")
 
 # Mount static files for /clips, /rec, and /static so HTML5 video players support HTTP 206 Range requests
 app.mount("/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
@@ -1311,6 +1340,19 @@ def api_status():
     return manager.get_status()
 
 
+@app.post("/api/open-folder")
+@app.get("/api/open-folder")
+def api_open_folder():
+    try:
+        if sys.platform == "win32":
+            os.startfile(RECORDINGS_BASE_DIR)
+        else:
+            subprocess.Popen(["xdg-open", str(RECORDINGS_BASE_DIR)])
+        return {"status": "ok", "path": str(RECORDINGS_BASE_DIR)}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.get("/", response_class=HTMLResponse)
 def index_page():
     return r"""<!DOCTYPE html>
@@ -1412,6 +1454,19 @@ def index_page():
           <span class="text-sm font-light leading-none mb-0.5">+</span>
         </div>
         <span>Add Live Creator</span>
+      </button>
+    </div>
+
+    <!-- Recordings Folder Shortcut (Outside App Directory on Desktop) -->
+    <div class="pt-3 border-t border-white/[0.06]">
+      <button onclick="openRecordingsFolder()"
+        title="Open Recordings folder on Desktop in Windows Explorer"
+        class="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.05] hover:border-white/10 transition flex items-center justify-between cursor-pointer group">
+        <div class="flex items-center gap-2.5">
+          <svg class="w-4 h-4 fill-amber-400 group-hover:scale-110 transition" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>
+          <span class="text-[11px] font-semibold text-neutral-300 group-hover:text-white">Recordings Folder</span>
+        </div>
+        <span class="text-[9px] font-mono text-emerald-400 uppercase font-bold tracking-wider">DESKTOP</span>
       </button>
     </div>
 
@@ -2825,6 +2880,14 @@ def index_page():
       frame.classList.remove('hidden');
     }
 
+    async function openRecordingsFolder() {
+      try {
+        await fetch('/api/open-folder', { method: 'POST' });
+      } catch (err) {
+        console.error("Error opening recordings folder:", err);
+      }
+    }
+
     // Modal controls for + New Creator
     function openNewCreatorModal() {
       document.getElementById('modal-new-creator').classList.remove('hidden');
@@ -3252,9 +3315,10 @@ def main():
 =================================================================
  URL             : http://{args.host}:{args.port}
  Streamers Hub   : Left Sidebar (Home, All Videos, Creators)
- Clip Folders    : clips/<creator_name>/
+ Recordings Root : {RECORDINGS_BASE_DIR}
+ Clip Folders    : {CLIPS_DIR}\\<creator_name>\\
  Video Replay    : HTTP 206 Range Streaming + Replay + Loop
- Clips Output    : {CLIPS_DIR}
+ Full Stream Rec : {REC_DIR}
 =================================================================""")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

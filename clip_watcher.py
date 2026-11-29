@@ -39,6 +39,11 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(line_buffering=True)
 
+# Dedicated recordings directory outside app folder (Desktop/Recordings)
+DEFAULT_RECORDINGS_BASE = (Path(__file__).resolve().parent.parent / "Recordings").resolve()
+DEFAULT_REC_DIR = DEFAULT_RECORDINGS_BASE / "rec"
+DEFAULT_CLIPS_DIR = DEFAULT_RECORDINGS_BASE / "clips"
+
 
 def extract_youtube_video_id(url_or_id: str) -> str | None:
     """Extract 11-char YouTube video ID from various URL formats."""
@@ -261,12 +266,12 @@ class StreamRecorder:
     Tracks stream start time and process health.
     """
 
-    def __init__(self, target_info: dict, quality: str = "best", rec_dir: Path = Path("rec")):
+    def __init__(self, target_info: dict, quality: str = "best", rec_dir: Path | None = None):
         self.target_info = target_info
         self.stream_url = target_info["stream_url"]
         self.display_name = target_info["display_name"]
         self.quality = quality
-        self.rec_dir = rec_dir
+        self.rec_dir = rec_dir if rec_dir is not None else DEFAULT_REC_DIR
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         self.rec_path = self.rec_dir / f"{self.display_name}_{timestamp}.mp4"
@@ -393,14 +398,15 @@ class ClipProcessor:
         self,
         rec_path: Path,
         streamer_name: str,
-        clips_dir: Path = Path("clips"),
+        clips_dir: Path | None = None,
         whisper_model: str = "base",
         enable_whisper: bool = True,
         on_log=None,
     ):
         self.rec_path = rec_path
         self.streamer_name = streamer_name
-        self.clips_dir = clips_dir / self.streamer_name
+        base_clips = clips_dir if clips_dir is not None else DEFAULT_CLIPS_DIR
+        self.clips_dir = base_clips / self.streamer_name
         self.clips_dir.mkdir(parents=True, exist_ok=True)
         self.whisper_model_name = whisper_model
         self.enable_whisper = enable_whisper
@@ -567,14 +573,14 @@ def main():
     parser.add_argument(
         "--rec-dir",
         type=Path,
-        default=Path("rec"),
-        help="Directory to store recordings (default: rec)",
+        default=DEFAULT_REC_DIR,
+        help="Directory to store recordings (default: outside app folder in Recordings/rec)",
     )
     parser.add_argument(
         "--clips-dir",
         type=Path,
-        default=Path("clips"),
-        help="Directory to store 9:16 clips & srt (default: clips)",
+        default=DEFAULT_CLIPS_DIR,
+        help="Directory to store 9:16 clips & srt (default: outside app folder in Recordings/clips)",
     )
     parser.add_argument(
         "--no-whisper",
