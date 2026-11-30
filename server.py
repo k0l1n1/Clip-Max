@@ -84,6 +84,16 @@ def load_settings() -> dict:
             data["gemini_api_key"] = env_k
     if not data.get("gemini_model"):
         data["gemini_model"] = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
+    if not data.get("local_host"):
+        data["local_host"] = os.environ.get("LOCAL_AI_HOST", "http://127.0.0.1:11434")
+    if not data.get("local_model"):
+        data["local_model"] = os.environ.get("LOCAL_AI_MODEL", "gemma2:9b")
+    if not data.get("provider"):
+        # Auto-detect default provider: use Gemini if key exists, otherwise Ollama
+        if data.get("gemini_api_key"):
+            data["provider"] = "gemini"
+        else:
+            data["provider"] = "ollama"
     return data
 
 
@@ -102,6 +112,8 @@ def save_settings(new_data: dict) -> dict:
             del os.environ["GEMINI_API_KEY"]
     if current.get("gemini_model"):
         os.environ["GEMINI_MODEL"] = current["gemini_model"]
+    if current.get("local_model"):
+        os.environ["LOCAL_AI_MODEL"] = current["local_model"]
     return current
 
 
@@ -133,6 +145,43 @@ def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple
             return False, f"HTTP Error {he.code}: {he.reason}"
     except Exception as e:
         return False, f"Connection failed: {str(e)}"
+
+
+def get_ollama_models(host: str = "http://127.0.0.1:11434") -> list[str]:
+    try:
+        url = f"{host.rstrip('/')}/api/tags"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return [m["name"] for m in data.get("models", [])]
+    except Exception:
+        return []
+
+
+def test_ollama_model(model_name: str = "gemma2:9b", host: str = "http://127.0.0.1:11434") -> tuple[bool, str]:
+    try:
+        url = f"{host.rstrip('/')}/api/generate"
+        payload = {
+            "model": model_name,
+            "prompt": "Respond with OK.",
+            "stream": False
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = data.get("response", "").strip()
+                return True, f"Connected to local Ollama ({model_name})! Response: {ans[:30]}"
+            return False, f"Ollama returned HTTP {resp.status}"
+    except urllib.error.URLError as e:
+        return False, f"Could not connect to Ollama at {host}. Is Ollama running? ({e.reason})"
+    except Exception as e:
+        return False, f"Local model error: {str(e)}"
 
 
 def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
@@ -174,11 +223,85 @@ def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
             if candidates:
                 text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
                 clean = text.replace('"', '').replace("'", "").replace("\n", " ").strip().upper()
+                for pfx in ["HEADLINE:", "TITLE:", "SHORT TITLE:"]:
+                    if clean.startswith(pfx):
+                        clean = clean[len(pfx):].strip()
                 if clean:
                     print(f"[Gemini AI] Generated viral headline: '{clean}'")
                     return clean
     except Exception as e:
         print(f"[Gemini AI] Headline gen error: {e}")
+    return None
+
+
+def call_ollama_title_generator(dialogue: str, creator_name: str) -> str | None:
+    settings = load_settings()
+    model_name = settings.get("local_model", "gemma2:9b").strip()
+    host = settings.get("local_host", "http://127.0.0.1:11434").strip()
+    if not dialogue:
+        return None
+    prompt = (
+        f"You are a viral YouTube Shorts and TikTok headline editor for live stream clips.\n"
+        f"Creator: {creator_name}\n"
+        f"Clip Dialogue Transcript:\n\"\"\"{dialogue[:1500]}\"\"\"\n\n"
+        f"Task: Write ONE high-CTR, punchy clickbait headline in ALL CAPS for this vertical short video.\n"
+        f"Rules:\n"
+        f"- Exactly 3 to 7 words.\n"
+        f"- ALL CAPS ONLY.\n"
+        f"- Dramatic, funny, or shocking hook.\n"
+        f"- No punctuation, no quotes, no hashtags, no emojis.\n"
+        f"- Return ONLY the headline."
+    )
+    payload = {
+        "model": model_name,
+        "prompt": prompt,
+        "stream": False
+    }
+    try:
+        url = f"{host.rstrip('/')}/api/generate"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            raw = data.get("response", "").strip()
+            clean = raw.replace('"', '').replace("'", "").replace("\n", " ").strip().upper()
+            for pfx in ["HEADLINE:", "TITLE:", "SHORT TITLE:"]:
+                if clean.startswith(pfx):
+                    clean = clean[len(pfx):].strip()
+            if clean:
+                print(f"[Local Ollama: {model_name}] Generated headline: '{clean}'")
+                return clean
+    except Exception as e:
+        print(f"[Local Ollama] Headline gen error: {e}")
+    return None
+
+
+def call_ai_title_generator(dialogue: str, creator_name: str) -> str | None:
+    settings = load_settings()
+    provider = settings.get("provider", "gemini" if settings.get("gemini_api_key") else "ollama")
+
+    if provider == "builtin":
+        return None
+
+    if provider == "ollama":
+        res = call_ollama_title_generator(dialogue, creator_name)
+        if res:
+            return res
+        # Fall back to Gemini if available
+        if settings.get("gemini_api_key"):
+            return call_gemini_title_generator(dialogue, creator_name)
+    else:
+        # Default or Gemini
+        res = call_gemini_title_generator(dialogue, creator_name)
+        if res:
+            return res
+        # Fall back to local Ollama if gemini failed or has no key
+        return call_ollama_title_generator(dialogue, creator_name)
+
     return None
 
 
@@ -261,16 +384,16 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
         except Exception:
             pass
 
-    # 4. Try Gemini AI if API key is configured
+    # 4. Try AI Title Generation (Gemini Cloud API or Local Ollama)
     if dialogue and srt_file:
-        gemini_title = call_gemini_title_generator(dialogue, c_name)
-        if gemini_title:
+        ai_title = call_ai_title_generator(dialogue, c_name)
+        if ai_title:
             try:
                 title_file = srt_file.with_suffix(".title")
-                title_file.write_text(gemini_title, encoding="utf-8")
+                title_file.write_text(ai_title, encoding="utf-8")
             except Exception:
                 pass
-            return gemini_title
+            return ai_title
 
     # 5. Semantic Dialogue-Driven Viral Hooks
     if dialogue:
@@ -1195,8 +1318,19 @@ class WatcherManager:
                 "min_messages": min_messages,
                 "quality": quality,
                 "whisper_model": whisper_model,
+                "ai_provider": load_settings().get("provider", "gemini" if load_settings().get("gemini_api_key") else "ollama"),
+                "ai_active_label": (
+                    f"Gemini ({load_settings().get('gemini_model', '1.5-flash').replace('gemini-', '')})"
+                    if (load_settings().get("provider") == "gemini" and load_settings().get("gemini_api_key"))
+                    else (
+                        f"Local ({load_settings().get('local_model', 'gemma2:9b')})"
+                        if load_settings().get("provider") == "ollama"
+                        else ("Built-in Heuristics" if load_settings().get("provider") == "builtin" else "Configure AI")
+                    )
+                ),
                 "gemini_configured": bool(load_settings().get("gemini_api_key")),
                 "gemini_model": load_settings().get("gemini_model", "gemini-1.5-flash"),
+                "local_model": load_settings().get("local_model", "gemma2:9b"),
                 "elapsed_seconds": int(elapsed),
                 "bucket_history": full_buckets,
                 "current_live_count": current_live_count,
@@ -1478,6 +1612,101 @@ def api_open_folder():
         return {"status": "ok", "path": str(RECORDINGS_BASE_DIR)}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+class AISettingsRequest(BaseModel):
+    provider: Optional[str] = "gemini"
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = "gemini-1.5-flash"
+    local_host: Optional[str] = "http://127.0.0.1:11434"
+    local_model: Optional[str] = "gemma2:9b"
+
+
+class AITestRequest(BaseModel):
+    provider: str
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = "gemini-1.5-flash"
+    local_host: Optional[str] = "http://127.0.0.1:11434"
+    local_model: Optional[str] = "gemma2:9b"
+
+
+@app.get("/api/settings/ai")
+def api_get_ai_settings():
+    settings = load_settings()
+    raw_key = settings.get("gemini_api_key", "").strip()
+    masked = ""
+    if raw_key:
+        if len(raw_key) > 8:
+            masked = raw_key[:4] + "••••••••" + raw_key[-4:]
+        else:
+            masked = "••••••••"
+    host = settings.get("local_host", "http://127.0.0.1:11434")
+    installed_ollama_models = get_ollama_models(host)
+    return {
+        "provider": settings.get("provider", "gemini" if raw_key else "ollama"),
+        "gemini_has_key": bool(raw_key),
+        "gemini_masked_key": masked,
+        "gemini_model": settings.get("gemini_model", "gemini-1.5-flash"),
+        "local_host": host,
+        "local_model": settings.get("local_model", "gemma2:9b"),
+        "ollama_available": len(installed_ollama_models) > 0,
+        "ollama_models": installed_ollama_models,
+    }
+
+
+@app.post("/api/settings/ai")
+def api_save_ai_settings(req: AISettingsRequest):
+    updates = {}
+    if req.provider:
+        updates["provider"] = req.provider
+    if req.gemini_api_key is not None:
+        updates["gemini_api_key"] = req.gemini_api_key.strip()
+    if req.gemini_model:
+        updates["gemini_model"] = req.gemini_model.strip()
+    if req.local_host:
+        updates["local_host"] = req.local_host.strip()
+    if req.local_model:
+        updates["local_model"] = req.local_model.strip()
+    
+    saved = save_settings(updates)
+    return {
+        "status": "ok",
+        "message": f"AI Settings saved (Provider: {saved.get('provider')}).",
+        "settings": saved
+    }
+
+
+@app.post("/api/settings/ai/test")
+def api_test_ai(req: AITestRequest):
+    if req.provider == "gemini":
+        key = (req.gemini_api_key or "").strip()
+        if not key:
+            settings = load_settings()
+            key = settings.get("gemini_api_key", "").strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="No Gemini API key provided or saved.")
+        model = req.gemini_model or "gemini-1.5-flash"
+        ok, msg = test_gemini_key(key, model)
+        if not ok:
+            raise HTTPException(status_code=400, detail=msg)
+        return {"status": "ok", "message": msg}
+    elif req.provider == "ollama":
+        host = (req.local_host or "http://127.0.0.1:11434").strip()
+        model = (req.local_model or "gemma2:9b").strip()
+        ok, msg = test_ollama_model(model, host)
+        if not ok:
+            raise HTTPException(status_code=400, detail=msg)
+        return {"status": "ok", "message": msg}
+    elif req.provider == "builtin":
+        return {"status": "ok", "message": "Built-in offline heuristic rule engine is ready (zero network needed)."}
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown AI provider '{req.provider}'")
+
+
+@app.get("/api/settings/ollama/models")
+def api_get_ollama_models(host: Optional[str] = "http://127.0.0.1:11434"):
+    models = get_ollama_models(host)
+    return {"status": "ok", "models": models, "available": len(models) > 0}
 
 
 class GeminiSettingsRequest(BaseModel):
@@ -2267,9 +2496,9 @@ def index_page():
     </div>
   </div>
 
-  <!-- MODAL: Google Gemini AI Key Configuration -->
+  <!-- MODAL: AI & Local Model Engine Configuration -->
   <div id="modal-gemini-key" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+    <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
@@ -2278,15 +2507,31 @@ def index_page():
             <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
           </div>
           <div>
-            <h3 class="font-bold text-sm text-white">Google Gemini API Key</h3>
-            <p class="text-[11px] text-neutral-400">AI-powered viral short titles & semantic hook generator</p>
+            <h3 class="font-bold text-sm text-white">AI Titling & Viral Hook Engine</h3>
+            <p class="text-[11px] text-neutral-400">Cloud Google Gemini or 100% Local Ollama Model</p>
           </div>
         </div>
         <button onclick="closeGeminiModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
       </div>
 
-      <!-- Form Inputs -->
-      <div class="space-y-3.5 text-xs">
+      <!-- Engine Selector Tabs -->
+      <div class="flex items-center gap-1.5 p-1 bg-black/60 rounded-xl border border-white/10">
+        <button type="button" onclick="selectAIProvider('gemini')" id="tab-provider-gemini"
+          class="flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer text-center bg-white text-black shadow">
+          Google Gemini
+        </button>
+        <button type="button" onclick="selectAIProvider('ollama')" id="tab-provider-ollama"
+          class="flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer text-center text-neutral-400 hover:text-white">
+          Local (Ollama)
+        </button>
+        <button type="button" onclick="selectAIProvider('builtin')" id="tab-provider-builtin"
+          class="flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer text-center text-neutral-400 hover:text-white">
+          Built-in Offline
+        </button>
+      </div>
+
+      <!-- PANEL 1: Google Gemini -->
+      <div id="panel-provider-gemini" class="space-y-3.5 text-xs">
         <div>
           <label class="block font-medium text-neutral-300 mb-1 flex items-center justify-between">
             <span>Gemini API Key</span>
@@ -2316,22 +2561,66 @@ def index_page():
             <option value="gemini-1.5-pro">gemini-1.5-pro (Advanced Reasoning)</option>
           </select>
         </div>
-
-        <!-- Feedback Alert Box -->
-        <div id="modal-gemini-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
       </div>
+
+      <!-- PANEL 2: Local Model (Ollama) -->
+      <div id="panel-provider-ollama" class="hidden space-y-3.5 text-xs">
+        <div class="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 text-[11px] flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span>Runs 100% locally on your PC via Ollama. No API key needed.</span>
+          </div>
+          <button type="button" onclick="detectOllamaModels()" class="text-white bg-emerald-500/20 hover:bg-emerald-500/30 px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer border border-emerald-500/40">
+            Refresh
+          </button>
+        </div>
+
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1">Ollama Host URL</label>
+          <input id="modal-input-ollama-host" type="text" value="http://127.0.0.1:11434"
+            class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-emerald-400 font-mono" />
+        </div>
+
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1 flex items-center justify-between">
+            <span>Local Model</span>
+            <span id="ollama-detected-count" class="text-[10px] font-mono text-neutral-400">Model: gemma2:9b</span>
+          </label>
+          <div class="flex items-center gap-2">
+            <select id="modal-select-ollama-model" class="w-full bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-emerald-400 cursor-pointer">
+              <option value="gemma2:9b">gemma2:9b (Installed)</option>
+            </select>
+            <input id="modal-input-ollama-custom" type="text" placeholder="Or custom name..."
+              class="hidden w-1/2 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono" />
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 3: Built-in Offline Engine -->
+      <div id="panel-provider-builtin" class="hidden space-y-2.5 text-xs text-neutral-300">
+        <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-1.5">
+          <p class="font-semibold text-white">Built-in Semantic Viral Hook Generator</p>
+          <p class="text-[11px] text-neutral-400">
+            Analyzes dialogue keywords (e.g. clutch, rage, win, fail, money, survive) combined with creator personas.
+            Requires zero GPU, zero API keys, and runs instantly in &lt;1ms.
+          </p>
+        </div>
+      </div>
+
+      <!-- Feedback Alert Box -->
+      <div id="modal-gemini-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
 
       <!-- Action Footer -->
       <div class="flex items-center justify-between pt-2 border-t border-white/10">
         <button id="btn-modal-gemini-remove" onclick="removeGeminiKey()" class="hidden text-rose-400 hover:text-rose-300 text-xs font-medium cursor-pointer transition">
-          Remove Key
+          Clear Key
         </button>
         <div class="flex items-center gap-2 ml-auto">
-          <button onclick="testGeminiKey()" id="btn-modal-gemini-test" class="px-3.5 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer">
+          <button onclick="testActiveAI()" id="btn-modal-gemini-test" class="px-3.5 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer">
             Test Connection
           </button>
-          <button onclick="saveGeminiKey()" id="btn-modal-gemini-save" class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer shadow-md">
-            Save Key
+          <button onclick="saveAISettings()" id="btn-modal-gemini-save" class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer shadow-md">
+            Save Settings
           </button>
         </div>
       </div>
@@ -2704,9 +2993,9 @@ def index_page():
       document.getElementById('home-creator-count').textContent = allCreatorsData.length;
       document.getElementById('all-videos-count-badge').textContent = allClipsData.length;
 
-      // Gemini AI Indicator update
-      if (data.gemini_configured !== undefined) {
-        updateGeminiStatusIndicators(data.gemini_configured, data.gemini_model);
+      // Gemini & Local AI Indicator update
+      if (data.ai_active_label) {
+        updateAISummaryBadges(data.ai_provider, data.ai_active_label, data.gemini_configured);
       }
 
       // 2. Streamer header state
@@ -3546,66 +3835,138 @@ def index_page():
         : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
     }
 
-    // ==========================================
-    // Google Gemini AI Key Management & Testing
-    // ==========================================
-    function updateGeminiStatusIndicators(isConfigured, modelName) {
+    // ==========================================================
+    // AI & Local Model Management (Google Gemini & Local Ollama)
+    // ==========================================================
+    let currentAIProvider = 'gemini';
+
+    function selectAIProvider(provider) {
+      currentAIProvider = provider;
+      ['gemini', 'ollama', 'builtin'].forEach(p => {
+        const tab = document.getElementById(`tab-provider-${p}`);
+        const panel = document.getElementById(`panel-provider-${p}`);
+        if (p === provider) {
+          if (tab) {
+            tab.className = "flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer text-center bg-white text-black shadow";
+          }
+          if (panel) panel.classList.remove('hidden');
+        } else {
+          if (tab) {
+            tab.className = "flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer text-center text-neutral-400 hover:text-white";
+          }
+          if (panel) panel.classList.add('hidden');
+        }
+      });
+      const btnRemove = document.getElementById('btn-modal-gemini-remove');
+      if (btnRemove) {
+        if (provider === 'gemini') btnRemove.classList.remove('hidden');
+        else btnRemove.classList.add('hidden');
+      }
+    }
+
+    function updateAISummaryBadges(provider, activeLabel, isConfigured) {
       const topLabel = document.getElementById('top-gemini-label');
       const topBtn = document.getElementById('btn-top-gemini');
       const sideBadge = document.getElementById('sidebar-gemini-badge');
       const drawerStatus = document.getElementById('drawer-gemini-status');
-      const modalBadge = document.getElementById('modal-gemini-badge');
-      const btnRemove = document.getElementById('btn-modal-gemini-remove');
 
-      if (isConfigured) {
-        if (topLabel) topLabel.textContent = "Gemini: Active";
-        if (topBtn) {
-          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition cursor-pointer";
-        }
-        if (sideBadge) {
-          sideBadge.textContent = "ACTIVE";
+      if (topLabel) topLabel.textContent = activeLabel || (provider === 'ollama' ? "Local Model" : "Gemini AI");
+      if (sideBadge) {
+        if (provider === 'ollama') {
+          sideBadge.textContent = "LOCAL";
           sideBadge.className = "text-[9px] font-mono text-emerald-400 uppercase font-semibold";
+        } else if (provider === 'gemini') {
+          sideBadge.textContent = isConfigured ? "GEMINI" : "KEY";
+          sideBadge.className = isConfigured ? "text-[9px] font-mono text-indigo-400 uppercase font-semibold" : "text-[9px] font-mono text-neutral-500 uppercase font-semibold";
+        } else {
+          sideBadge.textContent = "OFFLINE";
+          sideBadge.className = "text-[9px] font-mono text-neutral-400 uppercase font-semibold";
         }
-        if (drawerStatus) {
-          drawerStatus.innerHTML = `<span class="text-emerald-400 font-semibold">Active</span> (${escapeHtml(modelName || 'gemini-1.5-flash')})`;
-        }
-        if (modalBadge) {
-          modalBadge.textContent = "Key Configured";
-          modalBadge.className = "text-[10px] font-mono text-emerald-400 font-semibold";
-        }
-        if (btnRemove) btnRemove.classList.remove('hidden');
-      } else {
-        if (topLabel) topLabel.textContent = "Add Gemini Key";
-        if (topBtn) {
+      }
+      if (topBtn) {
+        if (provider === 'ollama' || isConfigured) {
+          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition cursor-pointer";
+        } else {
           topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer";
         }
-        if (sideBadge) {
-          sideBadge.textContent = "KEY";
-          sideBadge.className = "text-[9px] font-mono text-neutral-500 group-hover:text-indigo-300 uppercase font-semibold";
-        }
-        if (drawerStatus) drawerStatus.textContent = "Not configured";
-        if (modalBadge) {
-          modalBadge.textContent = "Not set";
-          modalBadge.className = "text-[10px] font-mono text-neutral-500";
-        }
-        if (btnRemove) btnRemove.classList.add('hidden');
+      }
+      if (drawerStatus) {
+        drawerStatus.innerHTML = `<span class="text-white font-semibold">${escapeHtml(activeLabel || provider)}</span>`;
       }
     }
 
-    async function loadGeminiSettings() {
+    async function loadAISettings() {
       try {
-        const res = await fetch('/api/settings/gemini');
+        const res = await fetch('/api/settings/ai');
         if (!res.ok) return;
         const data = await res.json();
+        
+        currentAIProvider = data.provider || 'gemini';
+        selectAIProvider(currentAIProvider);
+
         const modalInput = document.getElementById('modal-input-gemini-key');
         const modalModel = document.getElementById('modal-select-gemini-model');
-        if (data.model && modalModel) modalModel.value = data.model;
-        if (data.masked_key && modalInput && !modalInput.value) {
-          modalInput.placeholder = data.masked_key;
+        const modalBadge = document.getElementById('modal-gemini-badge');
+        const ollamaHost = document.getElementById('modal-input-ollama-host');
+        const ollamaModel = document.getElementById('modal-select-ollama-model');
+        const detectedCount = document.getElementById('ollama-detected-count');
+
+        if (data.gemini_model && modalModel) modalModel.value = data.gemini_model;
+        if (data.gemini_masked_key && modalInput && !modalInput.value) {
+          modalInput.placeholder = data.gemini_masked_key;
         }
-        updateGeminiStatusIndicators(data.has_key, data.model);
+        if (modalBadge) {
+          modalBadge.textContent = data.gemini_has_key ? "Key Configured" : "Not set";
+          modalBadge.className = data.gemini_has_key ? "text-[10px] font-mono text-emerald-400 font-semibold" : "text-[10px] font-mono text-neutral-500";
+        }
+
+        if (data.local_host && ollamaHost) ollamaHost.value = data.local_host;
+        
+        // Populate Ollama models
+        if (ollamaModel && data.ollama_models && data.ollama_models.length > 0) {
+          ollamaModel.innerHTML = data.ollama_models.map(m => `
+            <option value="${escapeHtml(m)}" ${m === data.local_model ? 'selected' : ''}>${escapeHtml(m)}</option>
+          `).join('');
+          if (detectedCount) detectedCount.textContent = `Found ${data.ollama_models.length} model(s)`;
+        } else if (ollamaModel && data.local_model) {
+          ollamaModel.innerHTML = `<option value="${escapeHtml(data.local_model)}" selected>${escapeHtml(data.local_model)}</option>`;
+        }
+
+        const label = (currentAIProvider === 'gemini')
+          ? (data.gemini_has_key ? `Gemini (${(data.gemini_model || '').replace('gemini-', '')})` : "Add Gemini Key")
+          : (currentAIProvider === 'ollama' ? `Local (${data.local_model || 'Ollama'})` : "Built-in Offline");
+        
+        updateAISummaryBadges(currentAIProvider, label, data.gemini_has_key);
       } catch (err) {
-        console.error("Gemini settings load error:", err);
+        console.error("AI settings load error:", err);
+      }
+    }
+
+    async function detectOllamaModels() {
+      const host = document.getElementById('modal-input-ollama-host').value.trim() || "http://127.0.0.1:11434";
+      const fb = document.getElementById('modal-gemini-feedback');
+      const select = document.getElementById('modal-select-ollama-model');
+      const detectedCount = document.getElementById('ollama-detected-count');
+
+      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
+      fb.textContent = `Scanning Ollama at ${host}...`;
+      fb.classList.remove('hidden');
+
+      try {
+        const res = await fetch(`/api/settings/ollama/models?host=${encodeURIComponent(host)}`);
+        const data = await res.json();
+        if (data.available && data.models.length > 0) {
+          select.innerHTML = data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
+          fb.textContent = `✓ Detected ${data.models.length} local model(s): ${data.models.join(', ')}`;
+          if (detectedCount) detectedCount.textContent = `Found: ${data.models.join(', ')}`;
+        } else {
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-amber-500/10 text-amber-300 border border-amber-500/30";
+          fb.textContent = `Ollama responded but no downloaded models found. Run: 'ollama pull gemma2:9b' or 'ollama pull llama3'`;
+        }
+      } catch (err) {
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.textContent = `Could not connect to Ollama at ${host}. Is Ollama running?`;
       }
     }
 
@@ -3613,7 +3974,7 @@ def index_page():
       document.getElementById('modal-gemini-key').classList.remove('hidden');
       const fb = document.getElementById('modal-gemini-feedback');
       if (fb) fb.classList.add('hidden');
-      loadGeminiSettings();
+      loadAISettings();
     }
 
     function closeGeminiModal() {
@@ -3632,39 +3993,43 @@ def index_page():
       }
     }
 
-    async function saveGeminiKey() {
-      const input = document.getElementById('modal-input-gemini-key');
-      const model = document.getElementById('modal-select-gemini-model').value;
+    async function saveAISettings() {
       const fb = document.getElementById('modal-gemini-feedback');
-      const key = input.value.trim();
-
-      if (!key) {
-        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-        fb.textContent = "Please enter or paste a Gemini API key.";
-        fb.classList.remove('hidden');
-        return;
-      }
+      const geminiKey = document.getElementById('modal-input-gemini-key').value.trim();
+      const geminiModel = document.getElementById('modal-select-gemini-model').value;
+      const ollamaHost = document.getElementById('modal-input-ollama-host').value.trim();
+      const ollamaModel = document.getElementById('modal-select-ollama-model').value;
 
       fb.className = "p-2.5 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
-      fb.textContent = "Saving Gemini key...";
+      fb.textContent = "Saving AI settings...";
       fb.classList.remove('hidden');
 
+      const payload = {
+        provider: currentAIProvider,
+        gemini_model: geminiModel,
+        local_host: ollamaHost,
+        local_model: ollamaModel
+      };
+      if (geminiKey) {
+        payload.gemini_api_key = geminiKey;
+      }
+
       try {
-        const res = await fetch('/api/settings/gemini', {
+        const res = await fetch('/api/settings/ai', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ api_key: key, model: model, validate_key: false })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (res.ok) {
           fb.className = "p-2.5 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
-          fb.textContent = "✓ " + (data.message || "Gemini key saved successfully!");
-          input.value = "";
-          loadGeminiSettings();
+          fb.textContent = "✓ Settings saved! Active engine: " + (currentAIProvider === 'gemini' ? geminiModel : (currentAIProvider === 'ollama' ? `Local (${ollamaModel})` : "Built-in"));
+          document.getElementById('modal-input-gemini-key').value = "";
+          loadAISettings();
           setTimeout(() => closeGeminiModal(), 1200);
         } else {
           fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-          fb.textContent = "✕ " + (data.detail || "Error saving key");
+          fb.textContent = "✕ " + (data.detail || "Error saving settings");
         }
       } catch (err) {
         fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
@@ -3672,21 +4037,30 @@ def index_page():
       }
     }
 
-    async function testGeminiKey() {
-      const input = document.getElementById('modal-input-gemini-key');
-      const model = document.getElementById('modal-select-gemini-model').value;
+    async function testActiveAI() {
       const fb = document.getElementById('modal-gemini-feedback');
-      const key = input.value.trim();
+      const geminiKey = document.getElementById('modal-input-gemini-key').value.trim();
+      const geminiModel = document.getElementById('modal-select-gemini-model').value;
+      const ollamaHost = document.getElementById('modal-input-ollama-host').value.trim();
+      const ollamaModel = document.getElementById('modal-select-ollama-model').value;
 
       fb.className = "p-2.5 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
-      fb.textContent = "Testing connection with Google Gemini...";
+      fb.textContent = `Testing ${currentAIProvider === 'gemini' ? 'Google Gemini' : (currentAIProvider === 'ollama' ? `Local Model (${ollamaModel})` : 'Built-in Engine')}...`;
       fb.classList.remove('hidden');
 
+      const payload = {
+        provider: currentAIProvider,
+        gemini_api_key: geminiKey || null,
+        gemini_model: geminiModel,
+        local_host: ollamaHost,
+        local_model: ollamaModel
+      };
+
       try {
-        const res = await fetch('/api/settings/gemini/test', {
+        const res = await fetch('/api/settings/ai/test', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ api_key: key || null, model: model })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (res.ok) {
@@ -3694,7 +4068,7 @@ def index_page():
           fb.textContent = "✓ " + data.message;
         } else {
           fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-          fb.textContent = "✕ " + (data.detail || "Connection failed");
+          fb.textContent = "✕ " + (data.detail || "Connection test failed");
         }
       } catch (err) {
         fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
@@ -3711,7 +4085,7 @@ def index_page():
         fb.textContent = data.message || "Gemini key removed.";
         fb.classList.remove('hidden');
         document.getElementById('modal-input-gemini-key').value = "";
-        loadGeminiSettings();
+        loadAISettings();
       } catch (err) {
         console.error("Error removing Gemini key:", err);
       }
@@ -3720,7 +4094,7 @@ def index_page():
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
-      loadGeminiSettings();
+      loadAISettings();
       pollStatus();
       setInterval(pollStatus, 1500);
     });

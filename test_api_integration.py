@@ -103,11 +103,36 @@ def run_tests():
     print(f"14. GET /api/settings/gemini (after save): code={code}, masked_key={res.get('masked_key')}")
     assert code == 200 and res.get("has_key") is True
 
+    # 15. Test DELETE /api/settings/gemini
     code, res = req("/api/settings/gemini", method="DELETE")
     print(f"15. DELETE /api/settings/gemini: code={code}, res={res}")
     assert code == 200
 
-    print("=== ALL 15 API TESTS PASSED SUCCESSFULLY! ===")
+    # 16. Test GET /api/settings/ai
+    code, res = req("/api/settings/ai")
+    print(f"16. GET /api/settings/ai: code={code}, provider={res.get('provider')}, ollama_models={res.get('ollama_models')}")
+    assert code == 200
+
+    # 17. Test POST /api/settings/ai (Save local ollama provider)
+    code, res = req("/api/settings/ai", method="POST", data={
+        "provider": "ollama",
+        "local_host": "http://127.0.0.1:11434",
+        "local_model": "gemma2:9b"
+    })
+    print(f"17. POST /api/settings/ai: code={code}, res={res}")
+    assert code == 200
+
+    # 18. Test GET /api/settings/ollama/models
+    code, res = req("/api/settings/ollama/models")
+    print(f"18. GET /api/settings/ollama/models: code={code}, available={res.get('available')}, count={len(res.get('models', []))}")
+    assert code == 200
+
+    # 19. Test POST /api/settings/ai/test for builtin engine
+    code, res = req("/api/settings/ai/test", method="POST", data={"provider": "builtin"})
+    print(f"19. POST /api/settings/ai/test (builtin): code={code}, res={res}")
+    assert code == 200
+
+    print("=== ALL 19 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()
