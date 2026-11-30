@@ -89,7 +89,25 @@ def run_tests():
     print(f"11. DELETE /api/creators/{test_creator}: code={code}, res={res}")
     assert code == 200
 
-    print("=== ALL 11 API TESTS PASSED SUCCESSFULLY! ===")
+    # 12. Test Gemini API Key Settings
+    code, res = req("/api/settings/gemini")
+    print(f"12. GET /api/settings/gemini: code={code}, res={res}")
+    assert code == 200
+
+    code, res = req("/api/settings/gemini", method="POST", data={"api_key": "AIzaSyTestMockKey12345", "model": "gemini-1.5-flash", "validate_key": False})
+    print(f"13. POST /api/settings/gemini: code={code}, res={res}")
+    assert code == 200
+    assert res.get("has_key") is True
+
+    code, res = req("/api/settings/gemini")
+    print(f"14. GET /api/settings/gemini (after save): code={code}, masked_key={res.get('masked_key')}")
+    assert code == 200 and res.get("has_key") is True
+
+    code, res = req("/api/settings/gemini", method="DELETE")
+    print(f"15. DELETE /api/settings/gemini: code={code}, res={res}")
+    assert code == 200
+
+    print("=== ALL 15 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()

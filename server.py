@@ -62,11 +62,125 @@ REC_DIR = RECORDINGS_BASE_DIR / "rec"
 CLIPS_DIR = RECORDINGS_BASE_DIR / "clips"
 STATIC_DIR = WORKSPACE_DIR / "static"
 CREATORS_FILE = WORKSPACE_DIR / "creators.json"
+SETTINGS_FILE = WORKSPACE_DIR / "settings.json"
 
 RECORDINGS_BASE_DIR.mkdir(parents=True, exist_ok=True)
 REC_DIR.mkdir(parents=True, exist_ok=True)
 CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
+
+
+def load_settings() -> dict:
+    data = {}
+    if SETTINGS_FILE.exists():
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            print(f"[Settings] Read error: {e}")
+    if not data.get("gemini_api_key"):
+        env_k = os.environ.get("GEMINI_API_KEY", "")
+        if env_k:
+            data["gemini_api_key"] = env_k
+    if not data.get("gemini_model"):
+        data["gemini_model"] = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
+    return data
+
+
+def save_settings(new_data: dict) -> dict:
+    current = load_settings()
+    current.update(new_data)
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(current, f, indent=2)
+    except Exception as e:
+        print(f"[Settings] Write error: {e}")
+    if current.get("gemini_api_key"):
+        os.environ["GEMINI_API_KEY"] = current["gemini_api_key"]
+    else:
+        if "GEMINI_API_KEY" in os.environ:
+            del os.environ["GEMINI_API_KEY"]
+    if current.get("gemini_model"):
+        os.environ["GEMINI_MODEL"] = current["gemini_model"]
+    return current
+
+
+def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple[bool, str]:
+    if not api_key:
+        return False, "API key cannot be empty."
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": "Respond with OK."}]}],
+        "generationConfig": {"maxOutputTokens": 10}
+    }
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            if resp.status == 200:
+                return True, f"Connected to Google Gemini ({model_name}) successfully!"
+            return False, f"Unexpected response status: {resp.status}"
+    except urllib.error.HTTPError as he:
+        try:
+            err_body = json.loads(he.read().decode("utf-8"))
+            err_msg = err_body.get("error", {}).get("message", str(he))
+            return False, f"Gemini error: {err_msg}"
+        except Exception:
+            return False, f"HTTP Error {he.code}: {he.reason}"
+    except Exception as e:
+        return False, f"Connection failed: {str(e)}"
+
+
+def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
+    settings = load_settings()
+    api_key = settings.get("gemini_api_key", "").strip()
+    if not api_key or not dialogue:
+        return None
+    model_name = settings.get("gemini_model", "gemini-1.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    prompt = (
+        f"You are a viral YouTube Shorts and TikTok headline editor for live stream clips.\n"
+        f"Creator: {creator_name}\n"
+        f"Clip Dialogue Transcript:\n\"\"\"{dialogue[:1500]}\"\"\"\n\n"
+        f"Task: Write ONE high-CTR, punchy clickbait headline in ALL CAPS for this vertical short video.\n"
+        f"Rules:\n"
+        f"- Exactly 3 to 7 words.\n"
+        f"- ALL CAPS ONLY.\n"
+        f"- Dramatic, funny, or shocking hook.\n"
+        f"- No punctuation, no quotes, no hashtags, no emojis.\n"
+        f"- Return ONLY the headline."
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.7,
+            "maxOutputTokens": 30
+        }
+    }
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            candidates = data.get("candidates", [])
+            if candidates:
+                text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                clean = text.replace('"', '').replace("'", "").replace("\n", " ").strip().upper()
+                if clean:
+                    print(f"[Gemini AI] Generated viral headline: '{clean}'")
+                    return clean
+    except Exception as e:
+        print(f"[Gemini AI] Headline gen error: {e}")
+    return None
+
 
 # Migrate any clips or recordings found inside the app folder to the outside directory
 try:
@@ -143,11 +257,22 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
                     s_line = line.strip()
                     if s_line and not s_line.isdigit() and "-->" not in s_line:
                         spoken_sentences.append(s_line)
-            dialogue = " ".join(spoken_sentences).strip().lower()
+            dialogue = " ".join(spoken_sentences).strip()
         except Exception:
             pass
 
-    # 4. Semantic Dialogue-Driven Viral Hooks
+    # 4. Try Gemini AI if API key is configured
+    if dialogue and srt_file:
+        gemini_title = call_gemini_title_generator(dialogue, c_name)
+        if gemini_title:
+            try:
+                title_file = srt_file.with_suffix(".title")
+                title_file.write_text(gemini_title, encoding="utf-8")
+            except Exception:
+                pass
+            return gemini_title
+
+    # 5. Semantic Dialogue-Driven Viral Hooks
     if dialogue:
         if any(w in dialogue for w in ["fight", "money", "dollar", "cash", "bet", "sword", "weapon", "best friend"]):
             return "BEST FRIENDS FIGHT FOR MONEY"
@@ -1070,6 +1195,8 @@ class WatcherManager:
                 "min_messages": min_messages,
                 "quality": quality,
                 "whisper_model": whisper_model,
+                "gemini_configured": bool(load_settings().get("gemini_api_key")),
+                "gemini_model": load_settings().get("gemini_model", "gemini-1.5-flash"),
                 "elapsed_seconds": int(elapsed),
                 "bucket_history": full_buckets,
                 "current_live_count": current_live_count,
@@ -1353,6 +1480,77 @@ def api_open_folder():
         return {"status": "error", "message": str(e)}
 
 
+class GeminiSettingsRequest(BaseModel):
+    api_key: str
+    model: Optional[str] = "gemini-1.5-flash"
+    validate_key: Optional[bool] = False
+
+
+class GeminiTestRequest(BaseModel):
+    api_key: Optional[str] = None
+    model: Optional[str] = "gemini-1.5-flash"
+
+
+@app.get("/api/settings/gemini")
+def api_get_gemini_settings():
+    settings = load_settings()
+    raw_key = settings.get("gemini_api_key", "").strip()
+    masked = ""
+    if raw_key:
+        if len(raw_key) > 8:
+            masked = raw_key[:4] + "••••••••" + raw_key[-4:]
+        else:
+            masked = "••••••••"
+    return {
+        "has_key": bool(raw_key),
+        "masked_key": masked,
+        "model": settings.get("gemini_model", "gemini-1.5-flash"),
+        "status": "connected" if raw_key else "not_configured"
+    }
+
+
+@app.post("/api/settings/gemini")
+def api_save_gemini_settings(req: GeminiSettingsRequest):
+    key = req.api_key.strip()
+    model = (req.model or "gemini-1.5-flash").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="Gemini API key cannot be empty.")
+    if req.validate_key:
+        ok, msg = test_gemini_key(key, model)
+        if not ok:
+            raise HTTPException(status_code=400, detail=msg)
+    save_settings({"gemini_api_key": key, "gemini_model": model})
+    masked = key[:4] + "••••••••" + key[-4:] if len(key) > 8 else "••••••••"
+    return {
+        "status": "ok",
+        "message": f"Gemini API key saved successfully ({model}).",
+        "has_key": True,
+        "masked_key": masked,
+        "model": model
+    }
+
+
+@app.post("/api/settings/gemini/test")
+def api_test_gemini(req: GeminiTestRequest):
+    key = (req.api_key or "").strip()
+    if not key:
+        settings = load_settings()
+        key = settings.get("gemini_api_key", "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="No Gemini API key provided or saved.")
+    model = (req.model or "gemini-1.5-flash").strip()
+    ok, msg = test_gemini_key(key, model)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "ok", "message": msg}
+
+
+@app.delete("/api/settings/gemini")
+def api_delete_gemini_settings():
+    save_settings({"gemini_api_key": ""})
+    return {"status": "ok", "message": "Gemini API key removed."}
+
+
 @app.get("/", response_class=HTMLResponse)
 def index_page():
     return r"""<!DOCTYPE html>
@@ -1454,7 +1652,7 @@ def index_page():
     </div>
 
     <!-- Recordings Folder Shortcut (Outside App Directory on Desktop) -->
-    <div class="pt-3 border-t border-white/[0.06]">
+    <div class="pt-3 border-t border-white/[0.06] space-y-1.5">
       <button onclick="openRecordingsFolder()"
         title="Open Recordings folder on Desktop in Windows Explorer"
         class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/15 transition flex items-center justify-between cursor-pointer group">
@@ -1463,6 +1661,17 @@ def index_page():
           <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Recordings</span>
         </div>
         <span class="text-[9px] font-mono text-neutral-400 uppercase font-semibold">DESKTOP</span>
+      </button>
+
+      <!-- Gemini AI Key Shortcut -->
+      <button onclick="openGeminiModal()"
+        title="Configure Google Gemini API key for AI viral titles"
+        class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-indigo-500/30 transition flex items-center justify-between cursor-pointer group">
+        <div class="flex items-center gap-2">
+          <svg class="w-3.5 h-3.5 fill-indigo-400 group-hover:fill-indigo-300 transition" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
+          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Gemini AI</span>
+        </div>
+        <span id="sidebar-gemini-badge" class="text-[9px] font-mono text-neutral-500 group-hover:text-indigo-300 uppercase font-semibold">KEY</span>
       </button>
     </div>
 
@@ -1487,6 +1696,14 @@ def index_page():
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap">
+          <!-- Gemini AI Key Button -->
+          <button onclick="openGeminiModal()" id="btn-top-gemini"
+            title="Configure Gemini API Key for viral title generation"
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 fill-indigo-400" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
+            <span id="top-gemini-label">Add Gemini Key</span>
+          </button>
+
           <a href="https://github.com/k0l1n1/Clip-Max" target="_blank"
             class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] border border-white/10 text-neutral-300 hover:text-white hover:bg-neutral-800 transition">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
@@ -1569,7 +1786,7 @@ def index_page():
           </div>
 
           <!-- Options Drawer -->
-          <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-3 gap-3 text-xs">
+          <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
               <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Stream Quality</span>
               <select id="home-opt-quality" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
@@ -1590,6 +1807,15 @@ def index_page():
                 <option value="base">Base (Balanced)</option>
                 <option value="small">Small (High Accuracy)</option>
               </select>
+            </div>
+            <div class="bg-black/40 p-2.5 rounded-lg border border-white/10 flex flex-col justify-between">
+              <div>
+                <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Gemini AI Headlines</span>
+                <span id="drawer-gemini-status" class="text-xs font-mono text-neutral-400">Not configured</span>
+              </div>
+              <button onclick="openGeminiModal()" class="mt-2 w-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 hover:text-white rounded py-1 px-2 text-[11px] font-medium transition cursor-pointer">
+                Configure Key &rarr;
+              </button>
             </div>
           </div>
 
@@ -2041,6 +2267,78 @@ def index_page():
     </div>
   </div>
 
+  <!-- MODAL: Google Gemini AI Key Configuration -->
+  <div id="modal-gemini-key" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+      
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
+          </div>
+          <div>
+            <h3 class="font-bold text-sm text-white">Google Gemini API Key</h3>
+            <p class="text-[11px] text-neutral-400">AI-powered viral short titles & semantic hook generator</p>
+          </div>
+        </div>
+        <button onclick="closeGeminiModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
+      </div>
+
+      <!-- Form Inputs -->
+      <div class="space-y-3.5 text-xs">
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1 flex items-center justify-between">
+            <span>Gemini API Key</span>
+            <span id="modal-gemini-badge" class="text-[10px] font-mono text-neutral-500">Not set</span>
+          </label>
+          <div class="relative flex items-center">
+            <input id="modal-input-gemini-key" type="password" placeholder="Paste your AIzaSy... key"
+              class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-indigo-400 font-mono pr-16" />
+            <div class="absolute right-2 flex items-center gap-1">
+              <button type="button" onclick="toggleGeminiKeyVisibility()" class="text-neutral-400 hover:text-white p-1 text-[11px] font-mono cursor-pointer" title="Toggle visibility">
+                <span id="gemini-eye-icon">SHOW</span>
+              </button>
+            </div>
+          </div>
+          <div class="mt-1.5 flex items-center justify-between text-[11px]">
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" class="text-indigo-400 hover:text-indigo-300 underline font-medium">
+              Get free Gemini API Key from Google AI Studio &rarr;
+            </a>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1">Gemini Model</label>
+          <select id="modal-select-gemini-model" class="w-full bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-indigo-400 cursor-pointer">
+            <option value="gemini-1.5-flash">gemini-1.5-flash (Fast & High Limit - Recommended)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash (Next-Gen Flash)</option>
+            <option value="gemini-1.5-pro">gemini-1.5-pro (Advanced Reasoning)</option>
+          </select>
+        </div>
+
+        <!-- Feedback Alert Box -->
+        <div id="modal-gemini-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
+      </div>
+
+      <!-- Action Footer -->
+      <div class="flex items-center justify-between pt-2 border-t border-white/10">
+        <button id="btn-modal-gemini-remove" onclick="removeGeminiKey()" class="hidden text-rose-400 hover:text-rose-300 text-xs font-medium cursor-pointer transition">
+          Remove Key
+        </button>
+        <div class="flex items-center gap-2 ml-auto">
+          <button onclick="testGeminiKey()" id="btn-modal-gemini-test" class="px-3.5 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer">
+            Test Connection
+          </button>
+          <button onclick="saveGeminiKey()" id="btn-modal-gemini-save" class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer shadow-md">
+            Save Key
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
   <script>
     let currentView = 'HOME';
     let activeCreator = null;
@@ -2405,6 +2703,11 @@ def index_page():
       document.getElementById('stat-clips-today').textContent = allClipsData.length;
       document.getElementById('home-creator-count').textContent = allCreatorsData.length;
       document.getElementById('all-videos-count-badge').textContent = allClipsData.length;
+
+      // Gemini AI Indicator update
+      if (data.gemini_configured !== undefined) {
+        updateGeminiStatusIndicators(data.gemini_configured, data.gemini_model);
+      }
 
       // 2. Streamer header state
       const streamerPill = document.getElementById('streamer-status-pill');
@@ -3243,9 +3546,181 @@ def index_page():
         : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
     }
 
+    // ==========================================
+    // Google Gemini AI Key Management & Testing
+    // ==========================================
+    function updateGeminiStatusIndicators(isConfigured, modelName) {
+      const topLabel = document.getElementById('top-gemini-label');
+      const topBtn = document.getElementById('btn-top-gemini');
+      const sideBadge = document.getElementById('sidebar-gemini-badge');
+      const drawerStatus = document.getElementById('drawer-gemini-status');
+      const modalBadge = document.getElementById('modal-gemini-badge');
+      const btnRemove = document.getElementById('btn-modal-gemini-remove');
+
+      if (isConfigured) {
+        if (topLabel) topLabel.textContent = "Gemini: Active";
+        if (topBtn) {
+          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition cursor-pointer";
+        }
+        if (sideBadge) {
+          sideBadge.textContent = "ACTIVE";
+          sideBadge.className = "text-[9px] font-mono text-emerald-400 uppercase font-semibold";
+        }
+        if (drawerStatus) {
+          drawerStatus.innerHTML = `<span class="text-emerald-400 font-semibold">Active</span> (${escapeHtml(modelName || 'gemini-1.5-flash')})`;
+        }
+        if (modalBadge) {
+          modalBadge.textContent = "Key Configured";
+          modalBadge.className = "text-[10px] font-mono text-emerald-400 font-semibold";
+        }
+        if (btnRemove) btnRemove.classList.remove('hidden');
+      } else {
+        if (topLabel) topLabel.textContent = "Add Gemini Key";
+        if (topBtn) {
+          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer";
+        }
+        if (sideBadge) {
+          sideBadge.textContent = "KEY";
+          sideBadge.className = "text-[9px] font-mono text-neutral-500 group-hover:text-indigo-300 uppercase font-semibold";
+        }
+        if (drawerStatus) drawerStatus.textContent = "Not configured";
+        if (modalBadge) {
+          modalBadge.textContent = "Not set";
+          modalBadge.className = "text-[10px] font-mono text-neutral-500";
+        }
+        if (btnRemove) btnRemove.classList.add('hidden');
+      }
+    }
+
+    async function loadGeminiSettings() {
+      try {
+        const res = await fetch('/api/settings/gemini');
+        if (!res.ok) return;
+        const data = await res.json();
+        const modalInput = document.getElementById('modal-input-gemini-key');
+        const modalModel = document.getElementById('modal-select-gemini-model');
+        if (data.model && modalModel) modalModel.value = data.model;
+        if (data.masked_key && modalInput && !modalInput.value) {
+          modalInput.placeholder = data.masked_key;
+        }
+        updateGeminiStatusIndicators(data.has_key, data.model);
+      } catch (err) {
+        console.error("Gemini settings load error:", err);
+      }
+    }
+
+    function openGeminiModal() {
+      document.getElementById('modal-gemini-key').classList.remove('hidden');
+      const fb = document.getElementById('modal-gemini-feedback');
+      if (fb) fb.classList.add('hidden');
+      loadGeminiSettings();
+    }
+
+    function closeGeminiModal() {
+      document.getElementById('modal-gemini-key').classList.add('hidden');
+    }
+
+    function toggleGeminiKeyVisibility() {
+      const input = document.getElementById('modal-input-gemini-key');
+      const icon = document.getElementById('gemini-eye-icon');
+      if (input.type === 'password') {
+        input.type = 'text';
+        icon.textContent = 'HIDE';
+      } else {
+        input.type = 'password';
+        icon.textContent = 'SHOW';
+      }
+    }
+
+    async function saveGeminiKey() {
+      const input = document.getElementById('modal-input-gemini-key');
+      const model = document.getElementById('modal-select-gemini-model').value;
+      const fb = document.getElementById('modal-gemini-feedback');
+      const key = input.value.trim();
+
+      if (!key) {
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.textContent = "Please enter or paste a Gemini API key.";
+        fb.classList.remove('hidden');
+        return;
+      }
+
+      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
+      fb.textContent = "Saving Gemini key...";
+      fb.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/settings/gemini', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: key, model: model, validate_key: false })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
+          fb.textContent = "✓ " + (data.message || "Gemini key saved successfully!");
+          input.value = "";
+          loadGeminiSettings();
+          setTimeout(() => closeGeminiModal(), 1200);
+        } else {
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+          fb.textContent = "✕ " + (data.detail || "Error saving key");
+        }
+      } catch (err) {
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.textContent = "✕ Network error: " + err;
+      }
+    }
+
+    async function testGeminiKey() {
+      const input = document.getElementById('modal-input-gemini-key');
+      const model = document.getElementById('modal-select-gemini-model').value;
+      const fb = document.getElementById('modal-gemini-feedback');
+      const key = input.value.trim();
+
+      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
+      fb.textContent = "Testing connection with Google Gemini...";
+      fb.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/settings/gemini/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: key || null, model: model })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
+          fb.textContent = "✓ " + data.message;
+        } else {
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+          fb.textContent = "✕ " + (data.detail || "Connection failed");
+        }
+      } catch (err) {
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.textContent = "✕ Network error: " + err;
+      }
+    }
+
+    async function removeGeminiKey() {
+      const fb = document.getElementById('modal-gemini-feedback');
+      try {
+        const res = await fetch('/api/settings/gemini', { method: 'DELETE' });
+        const data = await res.json();
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-neutral-800 text-neutral-300 border border-neutral-700";
+        fb.textContent = data.message || "Gemini key removed.";
+        fb.classList.remove('hidden');
+        document.getElementById('modal-input-gemini-key').value = "";
+        loadGeminiSettings();
+      } catch (err) {
+        console.error("Error removing Gemini key:", err);
+      }
+    }
+
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
+      loadGeminiSettings();
       pollStatus();
       setInterval(pollStatus, 1500);
     });
