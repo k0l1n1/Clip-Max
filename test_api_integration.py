@@ -132,7 +132,45 @@ def run_tests():
     print(f"19. POST /api/settings/ai/test (builtin): code={code}, res={res}")
     assert code == 200
 
-    print("=== ALL 19 API TESTS PASSED SUCCESSFULLY! ===")
+    # 20. Test POST /api/settings/ai/detect for multiple types (Ollama, Gemini, LM Studio, Builtin)
+    code, res = req("/api/settings/ai/detect", method="POST", data={"api_link": "http://127.0.0.1:11434"})
+    print(f"20a. Detect Ollama: code={code}, provider={res.get('detection', {}).get('provider')}")
+    assert code == 200 and res["detection"]["provider"] == "ollama"
+
+    code, res = req("/api/settings/ai/detect", method="POST", data={"api_link": "AIzaSyTestMockKey12345"})
+    print(f"20b. Detect Gemini: code={code}, provider={res.get('detection', {}).get('provider')}")
+    assert code == 200 and res["detection"]["provider"] == "gemini"
+
+    code, res = req("/api/settings/ai/detect", method="POST", data={"api_link": "http://localhost:1234/v1"})
+    print(f"20c. Detect LM Studio: code={code}, provider={res.get('detection', {}).get('provider')}")
+    assert code == 200 and res["detection"]["provider"] == "openai_compat"
+
+    # 21. Test POST /api/settings/ai/universal (Single place to post API link)
+    code, res = req("/api/settings/ai/universal", method="POST", data={
+        "api_link": "http://127.0.0.1:11434",
+        "model": "gemma2:9b",
+        "validate_connection": False
+    })
+    print(f"21. Universal save (Ollama): code={code}, res={res.get('message')}")
+    assert code == 200
+
+    # 22. Test POST /api/settings/ai/test with api_link
+    code, res = req("/api/settings/ai/test", method="POST", data={
+        "api_link": "http://127.0.0.1:11434",
+        "model": "gemma2:9b"
+    })
+    print(f"22. Test connection with api_link: code={code}, res={res}")
+    assert code == 200
+
+    # 23. Test Universal reset to Built-in
+    code, res = req("/api/settings/ai/universal", method="POST", data={
+        "api_link": "builtin",
+        "validate_connection": False
+    })
+    print(f"23. Universal save (Builtin): code={code}, res={res.get('message')}")
+    assert code == 200
+
+    print("=== ALL 23 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()
