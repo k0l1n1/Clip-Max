@@ -68,6 +68,31 @@ REC_DIR.mkdir(parents=True, exist_ok=True)
 CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
 
+# Migrate any clips or recordings found inside the app folder to the outside directory
+try:
+    legacy_clips = WORKSPACE_DIR / "clips"
+    if legacy_clips.exists():
+        for item in legacy_clips.iterdir():
+            if item.is_dir():
+                dest_dir = CLIPS_DIR / item.name
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                for f in item.iterdir():
+                    if f.is_file() and not (dest_dir / f.name).exists():
+                        shutil.move(str(f), str(dest_dir / f.name))
+            elif item.is_file() and item.name != ".gitkeep":
+                dest_file = CLIPS_DIR / item.name
+                if not dest_file.exists():
+                    shutil.move(str(item), str(dest_file))
+    legacy_rec = WORKSPACE_DIR / "rec"
+    if legacy_rec.exists():
+        for f in legacy_rec.iterdir():
+            if f.is_file() and f.name != ".gitkeep":
+                dest_file = REC_DIR / f.name
+                if not dest_file.exists():
+                    shutil.move(str(f), str(dest_file))
+except Exception as _e:
+    print(f"[Storage Migration] Warning: {_e}")
+
 # Mount static files for /clips, /rec, and /static so HTML5 video players support HTTP 206 Range requests
 app.mount("/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
 app.mount("/rec", StaticFiles(directory=str(REC_DIR)), name="rec")
@@ -237,16 +262,16 @@ def get_stream_reference_info(creator_name: str, platform: str = "twitch") -> tu
             title = "$250,000 Hunger Games In Real Life"
             category = "YouTube"
         elif "typical" in c_lower:
-            title = "🔴 GTA 6 MARATHON! (EARLY ACCESS, I'M IN NEW ZEALAND) 🔴"
+            title = "GTA 6 Marathon (Early Access Coverage)"
             category = "Grand Theft Auto VI"
         elif "speed" in c_lower:
-            title = "SPEED LIVE IN BRAZIL! 🇧🇷 (SPECIAL STREAM)"
+            title = "Speed Live in Brazil (Special Event Stream)"
             category = "IRL Stream"
         elif "kai" in c_lower:
-            title = "🌴 PLAYING GTA 6 FOR THE FIRST TIME WITH GUESTS 🌴"
+            title = "Playing GTA 6 For The First Time With Guests"
             category = "Just Chatting"
         elif "jynxzi" in c_lower:
-            title = "🏆 GRINDING LEGENDS DIVISION TOP 100 PUSH 🏆"
+            title = "Grinding Legends Division Top 100 Push"
             category = "Rainbow Six Siege"
         else:
             title = f"{creator_name} Live Stream Recording"
@@ -381,7 +406,7 @@ class CreatorSession:
                 self.chat_listener = YouTubeChatListener(video_id=yt_id)
                 self.chat_listener.start()
                 self.is_monitoring_chat = True
-                self.manager.add_log(f"🟢 [YouTube Chat] Connected to live chat ({yt_id}) for {self.name}.")
+                self.manager.add_log(f"[YouTube Chat] Connected to live chat ({yt_id}) for {self.name}.")
             else:
                 self.manager.add_log(f"Selected {self.name}. YouTube live ID will resolve when video stream connects.")
         else:
@@ -389,7 +414,7 @@ class CreatorSession:
             self.chat_listener = TwitchIRCListener(channel=channel)
             self.chat_listener.start()
             self.is_monitoring_chat = True
-            self.manager.add_log(f"🟢 [Twitch IRC] Connected to #{channel} chat for {self.name}.")
+            self.manager.add_log(f"[Twitch IRC] Connected to #{channel} chat for {self.name}.")
 
     def start(self, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny") -> tuple[bool, str]:
         if self.is_running and self.recorder and self.recorder.is_alive():
@@ -444,7 +469,7 @@ class CreatorSession:
             return False, "Stream has just connected. Please allow ~5 seconds for the video buffer."
 
         spike_center = max(0.0, stream_time - 5.0)
-        self.manager.add_log(f"✂️ Manual clip triggered for {self.name} at stream time {stream_time:.1f}s! Cutting 30s 9:16 vertical video...")
+        self.manager.add_log(f"[Manual Clip] Triggered for {self.name} at {stream_time:.1f}s. Cutting 30s 9:16 vertical video...")
         self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
         return True, f"Manual clip scheduled for {self.name}! 9:16 vertical render will be ready in ~12s."
 
@@ -471,7 +496,7 @@ class CreatorSession:
         self.custom_rec_active = True
         self.custom_rec_start_stream_time = self.get_elapsed()
         self.custom_rec_start_wall_time = time.time()
-        self.manager.add_log(f"🔴 [{self.name}] Custom Video Recording STARTED at stream time {self.custom_rec_start_stream_time:.1f}s (Point A marked).")
+        self.manager.add_log(f"[{self.name}] Custom recording started at {self.custom_rec_start_stream_time:.1f}s.")
         return True, f"Custom recording started for {self.name} (Point A marked)."
 
     def stop_custom_record(self) -> tuple[bool, str]:
@@ -509,7 +534,7 @@ class CreatorSession:
         out_mp4 = target_dir / f"{self.name}_{timestamp}_custom_record_{int(duration)}s.mp4"
         out_srt = out_mp4.with_suffix(".srt")
 
-        self.manager.add_log(f"🎬 [{self.name}] Exporting custom recording ({duration:.1f}s) to {out_mp4.name}...")
+        self.manager.add_log(f"[{self.name}] Exporting custom recording ({duration:.1f}s) to {out_mp4.name}...")
 
         filter_complex = (
             "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
@@ -542,7 +567,7 @@ class CreatorSession:
             res = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if res.returncode == 0 and out_mp4.exists():
                 size_mb = out_mp4.stat().st_size / (1024 * 1024)
-                self.manager.add_log(f"✅ [{self.name}] Custom recording ready: {out_mp4.name} ({size_mb:.2f} MB)!")
+                self.manager.add_log(f"[{self.name}] Custom recording ready: {out_mp4.name} ({size_mb:.2f} MB)")
                 if self.clip_processor and self.clip_processor.enable_whisper:
                     self.clip_processor._generate_subtitles(out_mp4, out_srt, clip_id=999)
             else:
@@ -582,10 +607,10 @@ class CreatorSession:
             self.bucket_history.append(bucket_entry)
 
             if is_spike:
-                self.manager.add_log(f"🚨 [{self.name}] CHAT SPIKE! ({count} msgs >= {threshold:.1f} threshold).")
+                self.manager.add_log(f"[{self.name}] Chat spike detected ({count} msgs >= {threshold:.1f} threshold).")
                 if self.is_running and self.recorder and self.recorder.is_alive() and self.clip_processor:
                     spike_center = max(0.0, stream_time - 5.0)
-                    self.manager.add_log(f"✂️ [{self.name}] Auto-cutting 9:16 vertical clip into clips/{self.name}/...")
+                    self.manager.add_log(f"[{self.name}] Cutting 9:16 vertical clip into clips/{self.name}/...")
                     self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
 
 
@@ -753,7 +778,7 @@ class WatcherManager:
                 if creator_folder.exists() and creator_folder.is_dir():
                     shutil.rmtree(creator_folder, ignore_errors=True)
 
-            self.add_log(f"🗑️ Removed creator '{clean_name}'.")
+            self.add_log(f"[Creator] Removed creator '{clean_name}'.")
             return True, f"Creator '{clean_name}' removed successfully."
 
     def delete_session_videos(self, streamer_name: str):
@@ -781,7 +806,7 @@ class WatcherManager:
                     except Exception:
                         pass
 
-            self.add_log(f"🗑️ Deleted {deleted_count} video file(s) for '{clean_name}'. Creator profile was preserved.")
+            self.add_log(f"[Delete] Deleted {deleted_count} video file(s) for '{clean_name}'. Creator profile was preserved.")
             return True, f"Deleted {deleted_count} video file(s) for '{clean_name}'. Creator was preserved."
 
     def delete_clip(self, clip_path_rel: str):
@@ -802,7 +827,7 @@ class WatcherManager:
                 srt_file = target_file.with_suffix(".srt")
                 if srt_file.exists():
                     srt_file.unlink()
-                self.add_log(f"🗑️ Deleted clip '{target_file.name}'.")
+                self.add_log(f"[Delete] Deleted clip '{target_file.name}'.")
                 return True, f"Deleted clip '{target_file.name}'."
             except Exception as e:
                 return False, f"Failed to delete clip: {e}"
@@ -1177,7 +1202,7 @@ async def api_upload_video(
         out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
         def process_upload():
-            manager.add_log(f"🎬 Processing uploaded video '{file.filename}' into 9:16 vertical shorts with blurred padding...")
+            manager.add_log(f"[Upload] Processing video '{file.filename}' into 9:16 vertical short...")
             filter_complex = (
                 "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
                 "crop=270:480,"
@@ -1197,23 +1222,23 @@ async def api_upload_video(
             ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if res.returncode == 0:
-                manager.add_log(f"✅ Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
+                manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
                 try:
                     import whisper
                     from whisper.utils import get_writer
-                    manager.add_log(f"🎙️ Transcribing subtitles with Whisper ({whisper_model})...")
+                    manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
                     model = whisper.load_model(whisper_model)
                     transcription = model.transcribe(str(out_clip_path))
                     writer = get_writer("srt", str(out_srt_path.parent))
                     writer(transcription, out_clip_path.stem)
-                    manager.add_log(f"📝 Subtitles created: {out_srt_path.name}")
+                    manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
                 except Exception as e:
                     manager.add_log(f"Whisper transcription error: {e}")
             else:
                 manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
 
         threading.Thread(target=process_upload, daemon=True).start()
-        manager.add_log(f"📥 Received uploaded video: {file.filename}. Starting background 9:16 converter...")
+        manager.add_log(f"[Upload] Received video: {file.filename}. Converting to 9:16 vertical...")
         return {
             "status": "ok",
             "message": f"Processing '{file.filename}' into 9:16 blurred short...",
@@ -1371,50 +1396,48 @@ def index_page():
 </head>
 <body class="h-screen flex overflow-hidden select-none bg-[#070709] text-white font-sans antialiased">
 
-  <!-- LEFT SIDEBAR: Broadcast Suite Brand + Creators Hub -->
-  <aside class="w-64 bg-[#0a0a0d] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
+  <!-- LEFT SIDEBAR: Minimalist Professional Suite -->
+  <aside class="w-64 bg-[#09090b] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
     
     <!-- Brand Header -->
     <div class="flex items-center justify-between px-2 pt-1 pb-1">
       <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-500 p-[1.5px] shadow-lg shadow-rose-500/20">
-          <div class="w-full h-full bg-black rounded-[10px] flex items-center justify-center text-white font-black text-sm">
-            ⚡
-          </div>
+        <div class="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-black font-black text-xs tracking-tight shadow-md">
+          CM
         </div>
         <div class="flex flex-col">
           <div class="flex items-center gap-1.5">
-            <span class="font-black text-white text-base tracking-tight">Clip Max</span>
-            <span class="text-[9px] uppercase tracking-widest font-black px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-300 border border-amber-400/20">PRO</span>
+            <span class="font-bold text-white text-sm tracking-tight">Clip Max</span>
+            <span class="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.2 rounded bg-white/10 text-neutral-300 border border-white/10">STUDIO</span>
           </div>
-          <span class="text-[10px] font-mono text-neutral-400 font-medium tracking-tight">BROADCAST SUITE</span>
+          <span class="text-[10px] font-mono text-neutral-400">Broadcast Suite</span>
         </div>
       </div>
-      <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="System Online"></div>
+      <div class="w-2 h-2 rounded-full bg-emerald-400" title="System Online"></div>
     </div>
 
     <!-- Home Button -->
     <button onclick="switchView('HOME')" id="nav-btn-home"
-      class="w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer">
-      <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-      <span class="text-sm font-extrabold tracking-tight">Home Hub</span>
+      class="w-full bg-white text-black font-bold px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer shadow-sm">
+      <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+      <span>Home Hub</span>
     </button>
 
     <!-- All Videos Button with Count Badge -->
     <button onclick="switchView('ALL')" id="nav-btn-all"
-      class="w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-300 font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10">
+      class="w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10">
       <div class="flex items-center gap-3">
-        <svg class="w-5 h-5 fill-neutral-400" viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>
-        <span class="font-semibold text-sm">All Sessions</span>
+        <svg class="w-4 h-4 fill-neutral-400" viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>
+        <span>All Sessions</span>
       </div>
-      <span id="all-videos-count-badge" class="font-mono text-xs bg-white/10 text-neutral-200 font-bold px-2.5 py-0.5 rounded-full border border-white/10">0</span>
+      <span id="all-videos-count-badge" class="font-mono text-[10px] bg-white/10 text-neutral-200 font-bold px-2 py-0.5 rounded-md border border-white/10">0</span>
     </button>
 
     <!-- Creators Section -->
     <div class="pt-2 space-y-2">
-      <div class="px-2 text-neutral-400 text-[11px] font-bold tracking-wider uppercase flex items-center justify-between">
+      <div class="px-2 text-neutral-400 text-[10px] font-bold tracking-wider uppercase flex items-center justify-between">
         <span>Active Creators</span>
-        <span class="text-[10px] font-mono text-neutral-500">DVR MULTI</span>
+        <span class="text-[9px] font-mono text-neutral-500">DVR MULTI</span>
       </div>
 
       <!-- Dynamic Creators List -->
@@ -1424,11 +1447,9 @@ def index_page():
 
       <!-- + New Creator Button -->
       <button onclick="openNewCreatorModal()"
-        class="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-300 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.05] hover:border-white/10 transition flex items-center gap-3 cursor-pointer group">
-        <div class="w-6 h-6 rounded-lg bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 group-hover:border-white group-hover:text-white transition">
-          <span class="text-sm font-light leading-none mb-0.5">+</span>
-        </div>
-        <span>Add Live Creator</span>
+        class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/15 transition flex items-center gap-2.5 cursor-pointer group">
+        <span class="text-neutral-400 group-hover:text-white font-mono text-sm leading-none">+</span>
+        <span>Add Creator</span>
       </button>
     </div>
 
@@ -1436,12 +1457,12 @@ def index_page():
     <div class="pt-3 border-t border-white/[0.06]">
       <button onclick="openRecordingsFolder()"
         title="Open Recordings folder on Desktop in Windows Explorer"
-        class="w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.05] hover:border-white/10 transition flex items-center justify-between cursor-pointer group">
-        <div class="flex items-center gap-2.5">
-          <svg class="w-4 h-4 fill-amber-400 group-hover:scale-110 transition" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>
-          <span class="text-[11px] font-semibold text-neutral-300 group-hover:text-white">Recordings Folder</span>
+        class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/15 transition flex items-center justify-between cursor-pointer group">
+        <div class="flex items-center gap-2">
+          <svg class="w-3.5 h-3.5 fill-neutral-400 group-hover:fill-white transition" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>
+          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Recordings</span>
         </div>
-        <span class="text-[9px] font-mono text-emerald-400 uppercase font-bold tracking-wider">DESKTOP</span>
+        <span class="text-[9px] font-mono text-neutral-400 uppercase font-semibold">DESKTOP</span>
       </button>
     </div>
 
@@ -1455,120 +1476,117 @@ def index_page():
     <!-- ========================================== -->
     <div id="view-home" class="flex-1 overflow-y-auto custom-scroll bg-[#070709] text-white flex flex-col justify-between p-6 md:p-10 relative hero-glow">
       
-      <!-- Top Bar: Title & Social Buttons -->
-      <div class="flex items-center justify-between z-10">
+      <!-- Top Bar: Title & Status Badges -->
+      <div class="flex items-center justify-between z-10 flex-wrap gap-4">
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-xl md:text-2xl font-black text-white tracking-tight">Broadcast Control Room</h1>
-            <span class="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">ACTIVE SUITE</span>
+            <h1 class="text-xl md:text-2xl font-bold text-white tracking-tight">Broadcast Control Room</h1>
+            <span class="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-medium px-2 py-0.5 rounded-md">ONLINE</span>
           </div>
-          <p class="text-xs md:text-sm text-neutral-400 font-medium mt-0.5">Autonomous chat velocity spikes (<span class="font-mono text-amber-300 font-bold">1.82x</span>) &bull; Multi-stream DVR &bull; <span id="home-creator-count">4</span> creators tracked.</p>
+          <p class="text-xs text-neutral-400 font-medium mt-0.5">Autonomous chat velocity spikes (<span class="font-mono text-neutral-200 font-semibold">1.82x</span>) &bull; Multi-stream DVR &bull; <span id="home-creator-count">4</span> creators tracked.</p>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2.5 flex-wrap">
           <a href="https://github.com/k0l1n1/Clip-Max" target="_blank"
-            class="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#121216] border border-white/10 text-neutral-200 hover:bg-neutral-800 shadow-sm transition">
-            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-            <span>GitHub Repository</span>
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] border border-white/10 text-neutral-300 hover:text-white hover:bg-neutral-800 transition">
+            <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+            <span>GitHub</span>
           </a>
 
-          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 shadow-sm">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span class="font-bold">Auto Push: ON</span>
+          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span class="font-semibold">Auto Push: ON</span>
           </div>
 
-          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/5 border border-white/10 text-neutral-300">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 border border-white/10 text-neutral-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
             <span>Live Sync 60fps</span>
           </div>
         </div>
       </div>
 
-      <!-- Center Hero: Luxury Input & Make Clips -->
-      <div class="my-auto max-w-3xl mx-auto w-full z-10 py-8">
+      <!-- Center Hero: Clean Minimal Input -->
+      <div class="my-auto max-w-2xl mx-auto w-full z-10 py-8">
         <div class="text-center mb-6">
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/10 via-amber-500/10 to-indigo-500/10 border border-white/10 text-[11px] font-mono text-neutral-300 mb-3 shadow-inner">
-            <span class="text-rose-400 font-bold">● REC</span>
-            <span>Ultra-Premium AI Video Clipping &bull; 9:16 Vertical Subtitles</span>
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-neutral-300 mb-3">
+            <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+            <span>Autonomous Clipping &bull; 9:16 Vertical Subtitles</span>
           </div>
-          <h2 class="text-3xl md:text-5xl font-black text-white tracking-tight">
-            What do you want to clip today?
+          <h2 class="text-2xl md:text-4xl font-extrabold text-white tracking-tight">
+            Clip Broadcast Streams
           </h2>
-          <p class="text-neutral-400 text-xs md:text-sm mt-2 font-medium">
-            Paste a Twitch, Kick, or YouTube live stream or video link. You get captioned 9:16 vertical shorts back instantly.
+          <p class="text-neutral-400 text-xs md:text-sm mt-1.5 font-normal">
+            Paste a Twitch, Kick, or YouTube stream link to generate captioned 9:16 vertical shorts.
           </p>
         </div>
 
-        <!-- Main Input Card with Drag & Drop (Frosted Obsidian Glass) -->
+        <!-- Main Input Card with Drag & Drop -->
         <div id="drop-zone"
-          class="glass-card rounded-3xl p-5 flex flex-col gap-4 transition-all shadow-[0_25px_60px_rgba(0,0,0,0.8)] border border-white/10 hover:border-white/20">
+          class="glass-card rounded-2xl p-4 flex flex-col gap-3 transition-all border border-white/10 hover:border-white/20">
           
           <!-- Input Row -->
-          <div class="flex items-center gap-3.5 px-3 py-2 bg-black/40 rounded-2xl border border-white/[0.06] focus-within:border-white/30 transition">
-            <svg class="w-5 h-5 text-neutral-400 shrink-0 fill-current" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
+          <div class="flex items-center gap-3 px-3 py-2 bg-black/50 rounded-xl border border-white/[0.08] focus-within:border-white/30 transition">
             <input id="home-input-link" type="text"
-              placeholder="Paste a Twitch, Kick or YouTube stream link (e.g. https://twitch.tv/tarik or https://kick.com/adinross)"
+              placeholder="Paste Twitch, Kick or YouTube link (e.g. https://twitch.tv/tarik)"
               onkeydown="if(event.key==='Enter') makeClipsFromHome()"
-              class="w-full text-sm md:text-base text-white placeholder-neutral-500 focus:outline-none bg-transparent font-medium" />
+              class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
           </div>
 
           <!-- Bottom Action Bar -->
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
-            <div class="flex items-center gap-2.5 flex-wrap">
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
+            <div class="flex items-center gap-2 flex-wrap">
               
               <!-- Upload Video Button -->
               <input type="file" id="file-uploader" accept="video/*" class="hidden" onchange="handleFileUpload(event)" />
               <button onclick="document.getElementById('file-uploader').click()"
-                class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
-                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
                 <span>Upload Video</span>
               </button>
 
               <!-- Creator Selector Dropdown -->
               <div class="relative">
                 <select id="home-select-creator"
-                  class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none appearance-none pr-7">
-                  <option value="">👤 No creator ⌵</option>
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none appearance-none pr-6">
+                  <option value="">No creator selected</option>
                 </select>
               </div>
 
               <!-- Options Button (Quality, Threshold, Whisper) -->
               <button onclick="toggleOptionsDrawer()"
-                class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
-                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
                 <span>Tuning & Whisper</span>
               </button>
             </div>
 
-            <!-- Make Clips Button (Pearl Titanium Sheen) -->
+            <!-- Make Clips Button -->
             <div class="flex items-center gap-3">
-              <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop video file</span>
+              <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
               <button onclick="makeClipsFromHome()"
-                class="bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-6 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-[0_0_25px_rgba(255,255,255,0.25)] hover:shadow-[0_0_35px_rgba(255,255,255,0.4)] transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
-                <span class="text-sm">✂</span><span>Make Clips</span>
+                class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer">
+                <span>Make Clips</span>
               </button>
             </div>
           </div>
 
           <!-- Options Drawer -->
           <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-3 gap-3 text-xs">
-            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
-              <span class="block text-neutral-400 font-semibold mb-1">Stream Quality:</span>
-              <select id="home-opt-quality" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white">
-                <option value="720p60,720p,best">720p60 (Recommended)</option>
-                <option value="480p30,480p,best">480p (Fastest)</option>
-                <option value="1080p60,1080p,best">1080p60 (High Res)</option>
+            <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
+              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Stream Quality</span>
+              <select id="home-opt-quality" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
+                <option value="720p60,720p,best">720p60 (Default)</option>
+                <option value="480p30,480p,best">480p (Fast)</option>
+                <option value="1080p60,1080p,best">1080p60 (High)</option>
                 <option value="best">Best Source</option>
               </select>
             </div>
-            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
-              <span class="block text-neutral-400 font-semibold mb-1">Min Chat Messages:</span>
-              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white" />
+            <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
+              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Min Chat Count</span>
+              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs" />
             </div>
-            <div class="bg-black/40 p-3 rounded-xl border border-white/10">
-              <span class="block text-neutral-400 font-semibold mb-1">Whisper Subtitles:</span>
-              <select id="home-opt-model" class="w-full bg-[#18181e] border border-white/10 rounded-lg p-1.5 font-mono text-white">
-                <option value="tiny">Tiny (Fastest 9:16)</option>
+            <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
+              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Whisper Subtitles</span>
+              <select id="home-opt-model" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
+                <option value="tiny">Tiny (Fastest)</option>
                 <option value="base">Base (Balanced)</option>
                 <option value="small">Small (High Accuracy)</option>
               </select>
@@ -1579,43 +1597,27 @@ def index_page():
 
       </div>
 
-      <!-- Bottom 4 Stat Cards Row (Luxury Metallic Glass) -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto w-full z-10 pt-4">
+      <!-- Bottom 4 Stat Cards Row (Minimalist Design) -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-3xl mx-auto w-full z-10 pt-2">
         
-        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
-          <div class="flex items-center justify-between">
-            <div class="w-7 h-7 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 font-bold text-xs">((•))</div>
-            <span class="text-[10px] font-mono text-neutral-500">DVR POOL</span>
-          </div>
-          <div id="stat-recording" class="text-3xl font-black text-white">0</div>
-          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Recording Now</div>
+        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
+          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Active Streams</span>
+          <div id="stat-recording" class="text-2xl font-bold text-white">0</div>
         </div>
 
-        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
-          <div class="flex items-center justify-between">
-            <div class="w-7 h-7 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 font-bold text-xs">✂</div>
-            <span class="text-[10px] font-mono text-neutral-500">9:16 SHORTS</span>
-          </div>
-          <div id="stat-clips-today" class="text-3xl font-black text-white">0</div>
-          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Clips Today</div>
+        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
+          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Clips Today</span>
+          <div id="stat-clips-today" class="text-2xl font-bold text-white">0</div>
         </div>
 
-        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
-          <div class="flex items-center justify-between">
-            <div class="w-7 h-7 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold text-xs">⚡</div>
-            <span class="text-[10px] font-mono text-neutral-500">THRESHOLD</span>
-          </div>
-          <div class="text-3xl font-black text-white">1.82x</div>
-          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Spike Multiplier</div>
+        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
+          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Spike Multiplier</span>
+          <div class="text-2xl font-bold text-white">1.82x</div>
         </div>
 
-        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
-          <div class="flex items-center justify-between">
-            <div class="w-7 h-7 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold text-xs">⏱</div>
-            <span class="text-[10px] font-mono text-neutral-500">READY</span>
-          </div>
-          <div class="text-3xl font-black text-white">0</div>
-          <div class="text-[11px] font-bold tracking-wider uppercase text-neutral-400">Waiting to Post</div>
+        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
+          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Pending Posts</span>
+          <div class="text-2xl font-bold text-white">0</div>
         </div>
 
       </div>
@@ -1628,64 +1630,63 @@ def index_page():
     <div id="view-streamer" class="hidden flex-1 flex flex-col overflow-hidden bg-[#070709]">
 
       <!-- Streamer Profile Director Header Bar -->
-      <div class="px-6 py-3 bg-[#0a0a0d] border-b border-white/[0.08] flex items-center justify-between shrink-0 shadow-lg z-10">
-        <div class="flex items-center gap-3.5">
+      <div class="px-6 py-3 bg-[#09090b] border-b border-white/[0.08] flex items-center justify-between shrink-0 shadow-lg z-10 flex-wrap gap-3">
+        <div class="flex items-center gap-3">
           <div class="relative">
             <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png"
-              class="w-10 h-10 rounded-full object-cover border-2 border-white/80 shadow-[0_0_15px_rgba(255,255,255,0.2)]" />
-            <div class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-black"></div>
+              class="w-9 h-9 rounded-full object-cover border border-white/40 shadow-sm" />
+            <div class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-black"></div>
           </div>
           <div>
-            <div class="flex items-center gap-2.5">
-              <h2 id="streamer-name-header" class="text-base font-black text-white tracking-wide">Streamer Profile</h2>
-              <!-- Exact Red Live Badge from user attachment -->
-              <span id="streamer-live-badge" class="hidden bg-[#ef233c] text-white font-black text-[11px] px-2.5 py-0.5 rounded uppercase tracking-widest live-badge-glow animate-pulse border border-red-400/50">LIVE</span>
-              <span id="streamer-platform-header" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-white/10 text-white uppercase border border-white/15">TWITCH</span>
-              <div id="streamer-status-pill" class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.04] text-neutral-300 border border-white/10">
-                <span class="w-2 h-2 rounded-full bg-neutral-600"></span>
+            <div class="flex items-center gap-2">
+              <h2 id="streamer-name-header" class="text-sm font-bold text-white tracking-tight">Streamer Profile</h2>
+              <!-- Red Live Badge -->
+              <span id="streamer-live-badge" class="hidden bg-[#ef233c] text-white font-black text-[10px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow border border-red-400/50">LIVE</span>
+              <span id="streamer-platform-header" class="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-white/10 text-neutral-300 uppercase border border-white/10">TWITCH</span>
+              <div id="streamer-status-pill" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.04] text-neutral-400 border border-white/10">
+                <span class="w-1.5 h-1.5 rounded-full bg-neutral-500"></span>
                 <span>Standby</span>
               </div>
             </div>
-            <p id="streamer-url-header" class="text-[11px] text-neutral-400 font-mono truncate max-w-sm mt-0.5">No active stream</p>
+            <p id="streamer-url-header" class="text-[11px] text-neutral-500 font-mono truncate max-w-sm mt-0.5">No active stream</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-2.5 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
           <!-- Manual Clip Action Button -->
           <button id="btn-manual-clip-streamer" onclick="triggerManualClip()"
-            class="bg-white hover:bg-neutral-100 text-black font-extrabold px-4 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)] transition active:scale-95">
-            <span class="text-sm">✂️</span>
-            <span id="label-clip-button">Cut Clip Now (Manual)</span>
+            class="bg-white hover:bg-neutral-200 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer shadow-sm transition active:scale-95">
+            <span id="label-clip-button">Cut Clip (30s)</span>
           </button>
 
           <!-- Custom Range Recording (Point A -> Point B) -->
           <button id="btn-custom-rec-start" onclick="toggleCustomRecording()"
-            class="bg-[#18181e] hover:bg-[#22222a] text-neutral-200 hover:text-white border border-rose-500/30 hover:border-rose-500/60 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(244,63,94,0.15)] transition"
-            title="Record custom video from Point A to Point B in the background">
+            class="bg-[#18181e] hover:bg-[#22222a] text-neutral-200 hover:text-white border border-rose-500/30 font-medium px-3 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition"
+            title="Record custom video segment in background">
             <span class="w-2 h-2 rounded-full bg-rose-500"></span>
-            <span id="label-custom-rec">⏺ Custom Record (A ➔ B)</span>
+            <span id="label-custom-rec">Record Segment</span>
           </button>
           
           <button id="btn-custom-rec-stop" onclick="toggleCustomRecording()"
-            class="hidden bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(244,63,94,0.6)] transition animate-pulse"
-            title="Click to stop and save custom video segment (Point B)">
-            <span class="w-2 h-2 rounded-full bg-white animate-ping"></span>
-            <span id="label-custom-rec-stop">⏹ Stop & Save Segment (00:00)</span>
+            class="hidden bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition animate-pulse"
+            title="Click to stop and save custom video segment">
+            <span class="w-2 h-2 rounded-full bg-white"></span>
+            <span id="label-custom-rec-stop">Stop Segment (00:00)</span>
           </button>
 
           <!-- Start / Stop Primary Watcher -->
           <button id="btn-streamer-start" onclick="startStreamerWatcher()"
-            class="bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.3)] active:scale-95">
-            ▶ Start Recording
+            class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer shadow-sm active:scale-95">
+            Start Monitor
           </button>
           <button id="btn-streamer-stop" onclick="stopWatcher()"
-            class="hidden bg-neutral-800 hover:bg-neutral-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer border border-neutral-600 shadow-md">
-            ⏹ Stop Recording
+            class="hidden bg-neutral-800 hover:bg-neutral-700 text-white font-medium px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer border border-neutral-600">
+            Stop Monitor
           </button>
 
           <!-- Remove Creator Button -->
           <button id="btn-remove-streamer" onclick="removeCurrentCreator()"
-            class="text-neutral-400 hover:text-red-400 border border-white/10 hover:border-red-500/30 px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer" title="Remove this creator">
+            class="text-neutral-400 hover:text-red-400 border border-white/10 hover:border-red-500/30 px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 transition cursor-pointer" title="Remove this creator">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             <span>Remove</span>
           </button>
@@ -1693,102 +1694,96 @@ def index_page():
       </div>
 
       <!-- Studio Body Grid -->
-      <div class="flex-1 p-6 grid grid-cols-1 xl:grid-cols-12 gap-6 overflow-y-auto custom-scroll">
+      <div class="flex-1 p-5 grid grid-cols-1 xl:grid-cols-12 gap-5 overflow-y-auto custom-scroll">
 
         <!-- Left Column: Live Stream Player & Chat Frequency (8 cols) -->
-        <div class="xl:col-span-8 flex flex-col gap-5">
+        <div class="xl:col-span-8 flex flex-col gap-4">
           
-          <!-- Stream Video Embed (Broadcast Monitor Bezel) -->
-          <div class="glass-card rounded-2xl overflow-hidden shadow-2xl flex flex-col border border-white/10">
+          <!-- Stream Video Embed -->
+          <div class="glass-card rounded-xl overflow-hidden flex flex-col border border-white/10">
             <div class="px-4 py-2 bg-[#09090b] border-b border-white/[0.08] flex items-center justify-between text-xs">
               <span class="text-neutral-300 font-medium flex items-center gap-2">
-                <span id="player-live-dot" class="w-2 h-2 rounded-full bg-neutral-600"></span>
-                <span class="font-bold tracking-tight">Live Broadcast Feed</span>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 text-neutral-400 border border-white/10">60 FPS</span>
+                <span id="player-live-dot" class="w-1.5 h-1.5 rounded-full bg-neutral-500"></span>
+                <span class="font-semibold tracking-tight text-xs">Live Broadcast Feed</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-neutral-400 border border-white/10">60 FPS</span>
               </span>
-              <div class="flex items-center gap-3">
-                <span class="text-[10px] font-mono text-neutral-400">TIMECODE:</span>
-                <span id="elapsed-timer" class="font-mono text-white text-xs font-bold tracking-wider">00:00:00</span>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-mono text-neutral-500">TIMECODE:</span>
+                <span id="elapsed-timer" class="font-mono text-neutral-200 text-xs font-semibold">00:00:00</span>
               </div>
             </div>
 
             <div class="relative w-full aspect-video bg-black flex items-center justify-center">
-              <div id="stream-placeholder" class="text-center p-8 text-neutral-500 flex flex-col items-center gap-2">
-                <span class="text-4xl opacity-30">📺</span>
-                <p class="text-xs text-neutral-400">Click <strong class="text-white">▶ Start Recording</strong> above to connect live.</p>
+              <div id="stream-placeholder" class="text-center p-8 text-neutral-500 flex flex-col items-center gap-1.5">
+                <p class="text-xs text-neutral-400">Click <strong class="text-white">Start Monitor</strong> above to connect live stream.</p>
               </div>
               <iframe id="stream-frame" src="" class="w-full h-full border-0 hidden" allowfullscreen="true"></iframe>
             </div>
           </div>
 
-          <!-- Real-Time Chat Frequency Radar Chart with Prominent Formula -->
-          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 border border-white/10">
+          <!-- Real-Time Chat Frequency Radar Chart -->
+          <div class="glass-card rounded-xl p-4 flex flex-col gap-2.5 border border-white/10">
             <div class="flex items-center justify-between flex-wrap gap-2">
-              <div class="flex items-center gap-2.5">
-                <span class="text-base">📈</span>
-                <h3 class="font-bold text-xs text-white tracking-wide uppercase">Chat Velocity Radar</h3>
-                <span id="chat-live-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/5 text-neutral-200 border border-white/10">
-                  <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
+              <div class="flex items-center gap-2">
+                <h3 class="font-bold text-xs text-white tracking-wide uppercase">Chat Velocity</h3>
+                <span id="chat-live-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/5 text-neutral-300 border border-white/10">
+                  <span class="w-1.5 h-1.5 rounded-full bg-white"></span>
                   <span id="chat-live-channel">Live Chat</span>
                 </span>
               </div>
 
-              <!-- Spike Formula Display Pill (Exact Match to user requirements: 1.82x Multiplier) -->
+              <!-- Spike Formula Display Pill -->
               <div class="flex items-center gap-3 text-xs font-mono text-[11px]">
-                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700/80 shadow-sm">
-                  <span class="text-amber-400 font-bold">⚡ Spike Formula:</span>
-                  <span class="text-white font-semibold">Current 10s ≥ 1.82 × 3-min Median</span>
+                <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-neutral-900 border border-neutral-800 text-neutral-300">
+                  <span class="text-neutral-400">Threshold:</span>
+                  <span class="text-white font-semibold">10s count ≥ 1.82 × 3-min median</span>
                 </div>
-                <div class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-white"></span><span class="text-neutral-400">Msgs</span></div>
-                <div class="flex items-center gap-1"><span class="w-3 h-0.5 bg-neutral-400"></span><span class="text-neutral-400">Median</span></div>
-                <div class="flex items-center gap-1"><span class="w-3 h-0.5 bg-neutral-500"></span><span class="text-neutral-400">Spike</span></div>
+                <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-white"></span><span class="text-neutral-400">Messages</span></div>
+                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-neutral-400"></span><span class="text-neutral-400">Median</span></div>
+                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-neutral-500"></span><span class="text-neutral-400">Spike</span></div>
               </div>
             </div>
-            <div class="h-44 w-full"><canvas id="chatChart"></canvas></div>
+            <div class="h-40 w-full"><canvas id="chatChart"></canvas></div>
           </div>
 
-          <!-- Terminal Activity Log -->
-          <div class="glass-card rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2 border border-white/10">
-            <div class="flex items-center justify-between text-xs text-neutral-400 border-b border-white/[0.08] pb-1.5">
-              <span class="font-bold text-neutral-200 uppercase tracking-wider text-[11px]">Director Activity Log</span>
+          <!-- Activity Log -->
+          <div class="glass-card rounded-xl p-3 flex flex-col gap-2 border border-white/10">
+            <div class="flex items-center justify-between text-xs text-neutral-400 border-b border-white/[0.08] pb-1">
+              <span class="font-bold text-neutral-300 uppercase tracking-wider text-[10px]">Activity Log</span>
               <span class="font-mono text-[10px] text-neutral-500">Auto-scrolling</span>
             </div>
-            <div id="log-box" class="h-24 overflow-y-auto font-mono text-xs text-neutral-300 space-y-1 custom-scroll bg-black/60 p-2.5 rounded-xl border border-white/[0.06]">
-              <div class="text-neutral-500">[System] Clip Max Broadcast Studio Pro online. Ready to clip.</div>
+            <div id="log-box" class="h-20 overflow-y-auto font-mono text-xs text-neutral-400 space-y-0.5 custom-scroll bg-black/50 p-2 rounded-lg border border-white/[0.04]">
+              <div class="text-neutral-500">[System] Clip Max Studio online. Ready to clip.</div>
             </div>
           </div>
 
         </div>
 
         <!-- Right Column: 9:16 Vertical Video Player (4 cols) -->
-        <div class="xl:col-span-4 flex flex-col gap-5">
+        <div class="xl:col-span-4 flex flex-col gap-4">
           
-          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 border border-white/10">
+          <div class="glass-card rounded-xl p-4 flex flex-col gap-2.5 border border-white/10">
             <div class="flex items-center justify-between">
-              <h3 class="font-bold text-xs text-white flex items-center gap-2 uppercase tracking-wide">
-                <span>🎬</span>
-                <span>9:16 Vertical Player</span>
-              </h3>
+              <h3 class="font-bold text-xs text-white uppercase tracking-wider">Vertical Player</h3>
               <span id="preview-badge" class="text-xs font-mono text-neutral-400 truncate max-w-[160px]">Select a clip</span>
             </div>
 
-            <!-- Vertical Video Container (9:16 Smartphone Bezel) -->
-            <div class="relative w-full aspect-[9/16] max-h-[400px] bg-black rounded-2xl border-2 border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-2xl">
+            <!-- Vertical Video Container -->
+            <div class="relative w-full aspect-[9/16] max-h-[380px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-xl">
               <video id="clip-player" playsinline class="w-full h-full object-contain hidden"></video>
 
-              <div id="player-placeholder" class="text-center p-6 text-neutral-500 flex flex-col items-center gap-2">
-                <span class="text-3xl opacity-30">📱</span>
-                <p class="text-xs text-neutral-400">Select any clip below to play &amp; replay.</p>
+              <div id="player-placeholder" class="text-center p-6 text-neutral-500 flex flex-col items-center gap-1.5">
+                <p class="text-xs text-neutral-400">Select any clip below to preview.</p>
               </div>
 
-              <!-- Top Floating Header Badge (matching reference: eye-catching title above clip) -->
+              <!-- Top Floating Header Badge -->
               <div id="clip-header-badge" class="hidden absolute top-[12%] inset-x-3 flex justify-center z-20 pointer-events-none transition-all">
-                <div id="clip-header-title" class="bg-white text-black font-black text-xs md:text-sm px-4 py-1.5 rounded-lg shadow-2xl tracking-wide uppercase text-center truncate max-w-[90%] drop-shadow-md">
+                <div id="clip-header-title" class="bg-white text-black font-black text-xs px-3 py-1 rounded shadow-lg tracking-wide uppercase text-center truncate max-w-[90%]">
                   BEST FRIENDS FIGHT FOR MONEY
                 </div>
               </div>
 
-              <!-- Subtitle Banner Overlay (matching reference: bold yellow subtitle below clip) -->
+              <!-- Subtitle Banner Overlay -->
               <div id="sub-overlay" class="hidden absolute bottom-[12%] inset-x-2 text-center pointer-events-none z-20 transition-all">
                 <span id="sub-text" class="inline-block text-[#FFE500] font-black text-base md:text-lg tracking-wider uppercase px-2 py-0.5"
                       style="text-shadow: 2.5px 2.5px 0 #000, -2.5px -2.5px 0 #000, 2.5px -2.5px 0 #000, -2.5px 2.5px 0 #000, 0 4px 10px rgba(0,0,0,0.95); font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
@@ -1797,8 +1792,8 @@ def index_page():
               </div>
             </div>
 
-            <!-- Full Media Player Controls Bar -->
-            <div id="replay-controls" class="hidden flex flex-col gap-2 pt-1">
+            <!-- Controls Bar -->
+            <div id="replay-controls" class="hidden flex flex-col gap-1.5 pt-1">
               
               <!-- Seekbar & Time Display -->
               <div class="flex items-center gap-2 text-[10px] font-mono text-neutral-400 px-1">
@@ -1811,33 +1806,33 @@ def index_page():
               <!-- Playback Control Icons -->
               <div class="flex items-center justify-between px-2 pt-0.5">
                 <button onclick="shuffleClip()" title="Shuffle" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
-                  <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+                  <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
                 </button>
 
-                <button onclick="prevClip()" title="Previous" class="text-neutral-300 hover:text-white transition p-1 cursor-pointer">
-                  <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                <button onclick="prevClip()" title="Previous" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
+                  <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
                 </button>
 
-                <button onclick="seekRelative(-10)" title="Rewind 10s" class="text-neutral-300 hover:text-white flex items-center gap-0.5 text-[11px] font-mono font-bold transition p-1 cursor-pointer">
-                  <span>⟲</span><span>10</span>
+                <button onclick="seekRelative(-10)" title="Rewind 10s" class="text-neutral-300 hover:text-white text-[11px] font-mono font-bold transition p-1 cursor-pointer">
+                  -10s
                 </button>
 
-                <!-- Center Glowing Play/Pause White Circle -->
+                <!-- Center Play/Pause White Circle -->
                 <button onclick="togglePlay()" id="btn-main-play" title="Play/Pause"
-                  class="w-11 h-11 rounded-full bg-white hover:bg-neutral-200 text-black hover:scale-105 active:scale-95 transition-transform flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.3)] cursor-pointer">
-                  <span id="main-play-icon" class="text-base font-bold ml-0.5">▶</span>
+                  class="w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black active:scale-95 transition-transform flex items-center justify-center shadow cursor-pointer">
+                  <span id="main-play-icon" class="text-xs font-bold ml-0.5">▶</span>
                 </button>
 
-                <button onclick="seekRelative(30)" title="Forward 30s" class="text-neutral-300 hover:text-white flex items-center gap-0.5 text-[11px] font-mono font-bold transition p-1 cursor-pointer">
-                  <span>30</span><span>⟳</span>
+                <button onclick="seekRelative(30)" title="Forward 30s" class="text-neutral-300 hover:text-white text-[11px] font-mono font-bold transition p-1 cursor-pointer">
+                  +30s
                 </button>
 
-                <button onclick="nextClip()" title="Next" class="text-neutral-300 hover:text-white transition p-1 cursor-pointer">
-                  <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                <button onclick="nextClip()" title="Next" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
+                  <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
                 </button>
 
                 <button onclick="toggleLoop()" id="btn-player-loop" title="Toggle Loop" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
-                  <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+                  <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
                 </button>
               </div>
 
@@ -1845,29 +1840,28 @@ def index_page():
 
             <!-- Download Action Links -->
             <div id="clip-actions" class="hidden flex items-center justify-between gap-2 pt-1 border-t border-white/[0.08]">
-              <a id="btn-download-video" href="#" download class="flex-1 bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs py-2 rounded-xl text-center font-bold transition">
-                ⬇ Video (.mp4)
+              <a id="btn-download-video" href="#" download class="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+                Download MP4
               </a>
-              <a id="btn-download-srt" href="#" download class="flex-1 bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs py-2 rounded-xl text-center font-bold transition">
-                ⬇ Subtitles (.srt)
+              <a id="btn-download-srt" href="#" download class="flex-1 bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+                Download SRT
               </a>
             </div>
 
           </div>
 
           <!-- Generated Clips List for this Streamer -->
-          <div class="glass-card rounded-2xl p-4 shadow-2xl flex flex-col gap-3 flex-1 border border-white/10">
-            <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
+          <div class="glass-card rounded-xl p-4 flex flex-col gap-2.5 flex-1 border border-white/10">
+            <div class="flex items-center justify-between border-b border-white/[0.08] pb-1.5">
               <div class="flex items-center gap-2">
-                <span>📁</span>
-                <h3 id="clips-heading" class="font-bold text-xs text-white uppercase tracking-wider">Creator Clips</h3>
-                <span id="filtered-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/10 text-neutral-200 border border-white/10">0</span>
+                <h3 id="clips-heading" class="font-bold text-xs text-white uppercase tracking-wider">Clips</h3>
+                <span id="filtered-count-badge" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-neutral-200 border border-white/10">0</span>
               </div>
-              <span id="current-creator-filter-label" class="text-xs font-mono text-neutral-400">Creator Clips</span>
+              <span id="current-creator-filter-label" class="text-[11px] font-mono text-neutral-500">Clips</span>
             </div>
 
-            <div id="clips-list" class="space-y-2 overflow-y-auto max-h-[280px] custom-scroll pr-1">
-              <div class="text-center py-8 text-xs text-neutral-500">No clips yet for this creator.</div>
+            <div id="clips-list" class="space-y-1.5 overflow-y-auto max-h-[260px] custom-scroll pr-1">
+              <div class="text-center py-6 text-xs text-neutral-500">No clips yet for this creator.</div>
             </div>
           </div>
 
@@ -1884,43 +1878,40 @@ def index_page():
 
       <!-- Top Input Card with Options & Drop support -->
       <div id="all-drop-zone"
-        class="glass-card rounded-3xl p-5 flex flex-col gap-4 shadow-2xl border border-white/10">
+        class="glass-card rounded-2xl p-4 flex flex-col gap-3 shadow-xl border border-white/10">
         
         <!-- Input Row -->
-        <div class="flex items-center gap-3 px-3 py-2 bg-black/40 rounded-2xl border border-white/[0.06] focus-within:border-white/30 transition">
-          <svg class="w-5 h-5 text-neutral-400 shrink-0 fill-current" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
+        <div class="flex items-center gap-3 px-3 py-2 bg-black/50 rounded-xl border border-white/[0.08] focus-within:border-white/30 transition">
           <input id="all-input-link" type="text"
-            placeholder="Paste a Twitch, Kick or YouTube video link to cut clips across any stream"
+            placeholder="Paste Twitch, Kick or YouTube link to cut clips across any stream"
             onkeydown="if(event.key==='Enter') makeClipsFromAllVideos()"
-            class="w-full text-sm md:text-base text-white placeholder-neutral-500 focus:outline-none bg-transparent font-medium" />
+            class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
         </div>
 
         <!-- Action Bar -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
-          <div class="flex items-center gap-2.5 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
             <button onclick="document.getElementById('file-uploader').click()"
-              class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
-              <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
+              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
               <span>Upload Video</span>
             </button>
 
             <select id="all-select-creator"
-              class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none">
-              <option value="">👤 No creator ⌵</option>
+              class="px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none">
+              <option value="">No creator selected</option>
             </select>
 
             <button onclick="toggleOptionsDrawer()"
-              class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
-              <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
               <span>Options</span>
             </button>
           </div>
 
           <div class="flex items-center gap-3">
-            <span class="text-xs text-neutral-400 italic hidden sm:inline">or drop video file</span>
+            <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
             <button onclick="makeClipsFromAllVideos()"
-              class="bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-6 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-[0_0_25px_rgba(255,255,255,0.25)] hover:shadow-[0_0_35px_rgba(255,255,255,0.4)] transition cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]">
-              <span>✂</span><span>Make Clips</span>
+              class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer">
+              <span>Make Clips</span>
             </button>
           </div>
         </div>
@@ -1939,29 +1930,26 @@ def index_page():
 
   <!-- MODAL: 9:16 Video Review Player (Subtitles + Replay + Loop + Controls) -->
   <div id="modal-review-player" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="bg-[#121214] border border-neutral-800 rounded-3xl p-5 max-w-md w-full shadow-2xl flex flex-col gap-3.5 relative">
+    <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-4 max-w-md w-full shadow-2xl flex flex-col gap-3 relative">
       
       <!-- Modal Header -->
-      <div class="flex items-center justify-between border-b border-neutral-800 pb-2.5">
-        <div class="flex items-center gap-2">
-          <span class="text-base">🎬</span>
-          <h3 id="modal-review-title" class="font-bold text-sm text-white truncate max-w-xs">Clip Review</h3>
-        </div>
-        <button onclick="closeReviewModal()" class="text-neutral-400 hover:text-white text-2xl p-1 cursor-pointer leading-none">&times;</button>
+      <div class="flex items-center justify-between border-b border-neutral-800 pb-2">
+        <h3 id="modal-review-title" class="font-bold text-xs text-white uppercase tracking-wider truncate max-w-xs">Clip Review</h3>
+        <button onclick="closeReviewModal()" class="text-neutral-400 hover:text-white text-xl p-1 cursor-pointer leading-none">&times;</button>
       </div>
 
       <!-- 9:16 Vertical Video Container -->
-      <div class="relative w-full aspect-[9/16] max-h-[440px] bg-black rounded-2xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center shadow-2xl">
+      <div class="relative w-full aspect-[9/16] max-h-[420px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center shadow-2xl">
         <video id="modal-video-player" playsinline class="w-full h-full object-contain"></video>
 
-        <!-- Top Floating Headline Banner (matching reference: eye-catching title above clip) -->
+        <!-- Top Floating Headline Banner -->
         <div id="modal-header-badge" class="absolute top-[12%] inset-x-3 flex justify-center z-20 pointer-events-none transition-all">
-          <div id="modal-header-title" class="bg-white text-black font-black text-xs md:text-sm px-4 py-1.5 rounded-lg shadow-2xl tracking-wide uppercase text-center truncate max-w-[90%] drop-shadow-md">
+          <div id="modal-header-title" class="bg-white text-black font-black text-xs px-3 py-1 rounded shadow-lg tracking-wide uppercase text-center truncate max-w-[90%]">
             BEST FRIENDS FIGHT FOR MONEY
           </div>
         </div>
 
-        <!-- Lower Blur Yellow Subtitle Banner (matching reference: bold yellow subtitle below clip) -->
+        <!-- Lower Blur Yellow Subtitle Banner -->
         <div id="modal-sub-overlay" class="hidden absolute bottom-[12%] inset-x-2 text-center pointer-events-none z-20 transition-all">
           <span id="modal-sub-text" class="inline-block text-[#FFE500] font-black text-base md:text-lg tracking-wider uppercase px-2 py-0.5"
                 style="text-shadow: 2.5px 2.5px 0 #000, -2.5px -2.5px 0 #000, 2.5px -2.5px 0 #000, -2.5px 2.5px 0 #000, 0 4px 10px rgba(0,0,0,0.95); font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
@@ -1971,7 +1959,7 @@ def index_page():
       </div>
 
       <!-- Media Controls Bar -->
-      <div class="flex flex-col gap-2 pt-0.5">
+      <div class="flex flex-col gap-1.5 pt-0.5">
         <div class="flex items-center gap-2 text-[10px] font-mono text-neutral-400 px-1">
           <span id="modal-time-cur">0:00</span>
           <input type="range" id="modal-seek" min="0" max="100" value="0" step="0.1" oninput="onModalSeek(this.value)"
@@ -1980,35 +1968,35 @@ def index_page():
         </div>
 
         <div class="flex items-center justify-between px-3 pt-0.5">
-          <button onclick="modalSeekRel(-10)" title="Rewind 10s" class="text-neutral-300 hover:text-white flex items-center gap-0.5 text-xs font-mono font-bold transition p-1 cursor-pointer">
-            <span>⟲</span><span>10</span>
+          <button onclick="modalSeekRel(-10)" title="Rewind 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
+            -10s
           </button>
 
           <button onclick="toggleModalPlay()" id="btn-modal-play"
-            class="w-11 h-11 rounded-full bg-white hover:bg-neutral-200 text-black hover:scale-105 active:scale-95 transition-transform flex items-center justify-center shadow-lg shadow-white/20 cursor-pointer">
-            <span id="modal-play-icon" class="text-base font-bold ml-0.5">▶</span>
+            class="w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black active:scale-95 transition-transform flex items-center justify-center shadow cursor-pointer">
+            <span id="modal-play-icon" class="text-xs font-bold ml-0.5">▶</span>
           </button>
 
-          <button onclick="modalSeekRel(10)" title="Forward 10s" class="text-neutral-300 hover:text-white flex items-center gap-0.5 text-xs font-mono font-bold transition p-1 cursor-pointer">
-            <span>10</span><span>⟳</span>
+          <button onclick="modalSeekRel(10)" title="Forward 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
+            +10s
           </button>
 
           <button onclick="toggleModalLoop()" id="btn-modal-loop" title="Toggle Loop" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
-            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+            <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
           </button>
         </div>
       </div>
 
       <!-- Action buttons -->
       <div class="flex items-center gap-2 pt-1 border-t border-neutral-800">
-        <a id="btn-modal-dl-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-2 rounded-xl text-center font-semibold transition">
-          ⬇ Video (.mp4)
+        <a id="btn-modal-dl-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+          Download MP4
         </a>
-        <a id="btn-modal-dl-srt" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-2 rounded-xl text-center font-semibold transition">
-          ⬇ Subtitles (.srt)
+        <a id="btn-modal-dl-srt" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+          Download SRT
         </a>
-        <button onclick="deleteModalClip()" title="Delete this video" class="p-2 bg-neutral-800 hover:bg-red-600/80 border border-neutral-700 text-white text-xs rounded-xl font-semibold transition cursor-pointer">
-          <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+        <button onclick="deleteModalClip()" title="Delete this video" class="p-2 bg-neutral-800 hover:bg-red-600/80 border border-neutral-700 text-white text-xs rounded-lg transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
         </button>
       </div>
 
@@ -2017,14 +2005,41 @@ def index_page():
 
   <!-- MODAL: + New Creator -->
   <div id="modal-new-creator" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
-      <div class="flex items-center justify-between border-b border-neutral-800 pb-3">
-        <h3 class="font-bold text-base text-white flex items-center gap-2">
-          <span>⊕</span>
-          <span>Add New Creator</span>
-        </h3>
+    <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-3.5">
+      <div class="flex items-center justify-between border-b border-neutral-800 pb-2.5">
+        <h3 class="font-bold text-sm text-white">Add New Creator</h3>
         <button onclick="closeNewCreatorModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer">&times;</button>
       </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-neutral-300 mb-1">Creator Name</label>
+          <input id="modal-input-name" type="text" placeholder="e.g. Tarik, Pokimane, Shroud"
+            class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-neutral-300 mb-1">Platform</label>
+          <select id="modal-select-platform" class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-neutral-300 focus:outline-none focus:border-white">
+            <option value="twitch">Twitch</option>
+            <option value="youtube">YouTube</option>
+            <option value="kick">Kick</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-neutral-300 mb-1">Channel Handle or URL</label>
+          <input id="modal-input-handle" type="text" placeholder="e.g. tarik or https://kick.com/tarik"
+            class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800">
+        <button onclick="closeNewCreatorModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-white transition cursor-pointer">Cancel</button>
+        <button onclick="submitNewCreator()" class="bg-white hover:bg-neutral-200 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer">Add Creator</button>
+      </div>
+    </div>
+  </div>
 
       <div class="space-y-3">
         <div>
@@ -2295,9 +2310,9 @@ def index_page():
           } else {
             clearInterval(interval);
             btn.classList.remove('animate-pulse');
-            label.textContent = "✅ Clip Ready!";
+            label.textContent = "Clip Ready!";
             setTimeout(() => {
-              label.textContent = "Cut Clip Now (Manual)";
+              label.textContent = "Cut Clip (30s)";
             }, 3000);
             pollStatus();
           }
@@ -2552,20 +2567,20 @@ def index_page():
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${c.is_custom_recording ? `
-                <span class="bg-rose-700 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-sm animate-pulse flex items-center gap-1 font-mono" title="Custom recording in progress (Point A to Point B)">
-                  <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>A➔B
+                <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
+                  REC-SEG
                 </span>
               ` : ''}
               ${c.is_recording ? `
-                <span class="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-[0_0_10px_rgba(239,35,60,0.8)] animate-pulse flex items-center gap-1 font-mono" title="Recording & clipping in progress">
-                  <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>REC
+                <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording & clipping in progress">
+                  REC
                 </span>
               ` : (c.is_live ? `
-                <span class="bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider shadow-[0_0_12px_rgba(239,35,60,0.85)] animate-pulse flex items-center gap-1 font-mono border border-red-400/50">
+                <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
                   LIVE
                 </span>
               ` : '')}
-              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-300 bg-white/10 border border-white/10 px-1.5 py-0.5 rounded-full">${c.clip_count}</span>` : ''}
+              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
               <button onclick="event.stopPropagation(); removeCreator('${escapeHtml(c.name)}')"
                 title="Remove creator"
                 class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
@@ -2582,9 +2597,9 @@ def index_page():
         const select = document.getElementById(id);
         if (!select) return;
         const cur = select.value;
-        select.innerHTML = `<option value="">👤 No creator ⌵</option>` + creators.map(c => `
+        select.innerHTML = `<option value="">No creator selected</option>` + creators.map(c => `
           <option value="${escapeHtml(c.handle || c.name)}" ${cur === (c.handle || c.name) ? 'selected' : ''}>
-            ${c.is_live ? '🔴 ' : ''}${escapeHtml(c.name)} ${c.is_live ? '(LIVE)' : ''} (${(c.platform || 'Twitch').toUpperCase()})
+            ${c.is_live ? '[LIVE] ' : ''}${escapeHtml(c.name)} (${(c.platform || 'Twitch').toUpperCase()})
           </option>
         `).join('');
       });
@@ -2609,25 +2624,22 @@ def index_page():
       if (countBadge) countBadge.textContent = filtered.length;
 
       if (filtered.length === 0) {
-        clipsList.innerHTML = `<div class="text-center py-8 text-xs text-neutral-500">No clips found for ${activeCreator || 'this creator'}.</div>`;
+        clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${activeCreator || 'this creator'}.</div>`;
         return;
       }
 
       clipsList.innerHTML = filtered.map(c => `
         <div onclick="playClip('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.name)}', '${escapeHtml(c.headline || '')}')"
-          class="p-2.5 rounded-xl border border-neutral-800 hover:border-neutral-500 bg-[#121214] hover:bg-[#18181b] transition flex items-center justify-between cursor-pointer group text-left">
-          <div class="flex items-center gap-2.5 overflow-hidden">
-            <span class="text-base">📱</span>
-            <div class="truncate">
-              <div class="text-xs font-semibold text-neutral-200 truncate group-hover:text-white">${c.name}</div>
-              <div class="text-[10px] text-neutral-400 font-mono">${c.streamer} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-white font-bold">SRT</span>' : ''}</div>
-            </div>
+          class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
+          <div class="truncate pr-2">
+            <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${c.name}</div>
+            <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${c.streamer} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button onclick="event.stopPropagation(); deleteSingleClip('${c.url}')" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
-            <span class="text-xs text-white font-mono group-hover:translate-x-0.5 transition">&rarr;</span>
+            <span class="text-xs text-neutral-500 group-hover:text-white font-mono transition">&rarr;</span>
           </div>
         </div>
       `).join('');
@@ -2985,10 +2997,9 @@ def index_page():
 
       if (!allSessionsData || allSessionsData.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-16 glass-card rounded-3xl border border-white/10">
-            <span class="text-4xl opacity-40">🎬</span>
-            <p class="text-base font-bold text-white mt-2">No recorded broadcast sessions yet.</p>
-            <p class="text-xs text-neutral-400 mt-1">Paste a stream link above or start monitoring creators to generate clips.</p>
+          <div class="text-center py-16 glass-card rounded-2xl border border-white/10">
+            <p class="text-sm font-semibold text-white">No recorded broadcast sessions yet.</p>
+            <p class="text-xs text-neutral-500 mt-1">Paste a stream link above or start monitoring creators to generate clips.</p>
           </div>
         `;
         return;

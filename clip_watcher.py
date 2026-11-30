@@ -510,13 +510,13 @@ class ClipProcessor:
             self.log(f"[FFmpeg Error] Clip #{clip_id} failed: {result.stderr[-400:]}")
             return
 
-        self.log(f"✅ [FFmpeg] 9:16 Clip #{clip_id} generated: {out_clip_path.name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
+        self.log(f"[FFmpeg] 9:16 Clip #{clip_id} generated: {out_clip_path.name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
 
         if self.enable_whisper:
             self._generate_subtitles(out_clip_path, out_srt_path, clip_id)
 
     def _generate_subtitles(self, clip_path: Path, srt_path: Path, clip_id: int):
-        self.log(f"🎙️ [Whisper] Transcribing subtitles for Clip #{clip_id} ({self.whisper_model_name})...")
+        self.log(f"[Whisper] Transcribing subtitles for Clip #{clip_id} ({self.whisper_model_name})...")
         try:
             import whisper
             from whisper.utils import get_writer
@@ -527,7 +527,7 @@ class ClipProcessor:
                 transcription = self._whisper_model.transcribe(str(clip_path))
                 writer = get_writer("srt", str(srt_path.parent))
                 writer(transcription, clip_path.stem)
-            self.log(f"📝 [Whisper] Subtitles written successfully: {srt_path.name}")
+            self.log(f"[Whisper] Subtitles written successfully: {srt_path.name}")
         except Exception as e:
             self.log(f"[Whisper Error] Transcription failed: {e}")
 
