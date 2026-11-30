@@ -2041,36 +2041,6 @@ def index_page():
     </div>
   </div>
 
-      <div class="space-y-3">
-        <div>
-          <label class="block text-xs font-semibold text-neutral-300 mb-1">Creator Name:</label>
-          <input id="modal-input-name" type="text" placeholder="e.g. Tarik, Pokimane, Shroud"
-            class="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-neutral-300 mb-1">Platform:</label>
-          <select id="modal-select-platform" class="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2 text-xs text-neutral-300 focus:outline-none focus:border-white">
-            <option value="twitch">Twitch</option>
-            <option value="youtube">YouTube</option>
-            <option value="kick">Kick</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-neutral-300 mb-1">Channel Handle or URL:</label>
-          <input id="modal-input-handle" type="text" placeholder="e.g. tarik or https://kick.com/tarik"
-            class="w-full bg-black border border-neutral-700 rounded-xl px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
-        </div>
-      </div>
-
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800">
-        <button onclick="closeNewCreatorModal()" class="px-4 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white transition cursor-pointer">Cancel</button>
-        <button onclick="submitNewCreator()" class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-2 rounded-xl text-xs shadow-md shadow-white/10 transition cursor-pointer">Add Creator</button>
-      </div>
-    </div>
-  </div>
-
   <script>
     let currentView = 'HOME';
     let activeCreator = null;
@@ -3043,10 +3013,10 @@ def index_page():
 
             <!-- Header Action Icons -->
             <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
-              <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono text-emerald-300 font-bold cursor-pointer hover:bg-emerald-500/15 transition" title="Auto-push is active for this session">
-                <input type="checkbox" checked class="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer" />
+              <div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#052e16]/80 border border-emerald-500/40 text-[11px] font-mono text-emerald-400 font-bold shadow-sm select-none" title="Auto-push is active for this session">
+                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
                 <span>Auto Push: ON</span>
-              </label>
+              </div>
               <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
               </a>
@@ -3059,7 +3029,7 @@ def index_page():
           <!-- Horizontal Grid of 9:16 Shorts Cards (Cinematic Studio Cards) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             ${session.clips.map(c => `
-              <div onclick="openReviewModal('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.headline)}')"
+              <div onclick="openReviewModal('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.headline || session.streamer.toUpperCase())}')"
                 class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
@@ -3074,15 +3044,15 @@ def index_page():
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
-                  <span class="bg-white text-black font-bold text-[11px] px-2 py-0.5 rounded-md shadow-md font-mono">
+                  <span class="bg-black/90 text-white border border-white/20 font-bold text-[10px] px-2 py-0.5 rounded-md shadow-md font-mono">
                     ${c.duration_str}
                   </span>
                 </div>
 
-                <!-- Top Floating White Headline Banner -->
+                <!-- Top Floating White Headline Banner (Centered Upper Third) -->
                 <div class="absolute top-11 inset-x-2 z-10 flex justify-center pointer-events-none">
-                  <div class="bg-white text-black font-black text-[10px] md:text-xs px-2.5 py-1 rounded-md shadow-xl uppercase tracking-wider text-center max-w-[95%] truncate">
-                    ${escapeHtml(c.headline)}
+                  <div class="bg-white text-black font-black text-[11px] px-3 py-1 rounded-md shadow-2xl uppercase tracking-wider text-center max-w-[85%] truncate">
+                    ${escapeHtml(c.headline || session.streamer.toUpperCase())}
                   </div>
                 </div>
 
