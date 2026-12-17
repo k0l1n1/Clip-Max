@@ -1393,6 +1393,8 @@ class WatcherManager:
     def __init__(self, user_id: int):
         self.user_id = int(user_id)
         self.clips_dir, self.rec_dir = get_user_dirs(self.user_id)
+        self.trash_dir = self.clips_dir / "_trash"
+        self.trash_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
@@ -1572,6 +1574,89 @@ class WatcherManager:
             self.add_log(f"[Creator] Removed creator '{clean_name}'.")
             return True, f"Creator '{clean_name}' removed successfully."
 
+    def _move_clip_to_trash(self, mp4_path: Path, creator_name: str) -> str:
+        trash_id = f"{int(time.time() * 1000)}_{secrets.token_hex(4)}"
+        dest_dir = self.trash_dir / trash_id
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        size_mb = round(mp4_path.stat().st_size / (1024 * 1024), 2) if mp4_path.exists() else 0.0
+        shutil.move(str(mp4_path), str(dest_dir / mp4_path.name))
+        for ext in (".srt", ".title"):
+            side = mp4_path.with_suffix(ext)
+            if side.exists() and side.is_file():
+                shutil.move(str(side), str(dest_dir / side.name))
+        meta = {
+            "trash_id": trash_id,
+            "creator": creator_name,
+            "filename": mp4_path.name,
+            "size_mb": size_mb,
+            "deleted_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        (dest_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        return trash_id
+
+    def list_trash(self) -> list[dict]:
+        items = []
+        if not self.trash_dir.exists():
+            return items
+        with self.lock:
+            for entry in sorted(self.trash_dir.iterdir(), key=os.path.getmtime, reverse=True):
+                if not entry.is_dir():
+                    continue
+                meta_file = entry / "meta.json"
+                if meta_file.exists():
+                    try:
+                        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                        items.append(meta)
+                    except Exception:
+                        pass
+        return items
+
+    def restore_from_trash(self, trash_id: str) -> tuple[bool, str]:
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", trash_id or ""):
+            return False, "Invalid trash item ID."
+        with self.lock:
+            src_dir = (self.trash_dir / trash_id).resolve()
+            if not str(src_dir).startswith(str(self.trash_dir.resolve())) or not src_dir.exists():
+                return False, "Trash item not found."
+            meta_file = src_dir / "meta.json"
+            if not meta_file.exists():
+                return False, "Trash metadata missing."
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            creator = _sanitize_creator_name(meta.get("creator", "uploads"))
+            dest_dir = (self.clips_dir / creator).resolve()
+            if not str(dest_dir).startswith(str(self.clips_dir.resolve())):
+                return False, "Invalid destination folder."
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for f in src_dir.iterdir():
+                if f.is_file() and f.name != "meta.json":
+                    target = dest_dir / f.name
+                    if target.exists():
+                        target = dest_dir / f"restored_{int(time.time())}_{f.name}"
+                    shutil.move(str(f), str(target))
+            shutil.rmtree(src_dir, ignore_errors=True)
+            self.add_log(f"[Trash] Restored '{meta.get('filename')}' to {creator}.")
+            return True, f"Restored '{meta.get('filename')}'."
+
+    def delete_from_trash(self, trash_id: str) -> tuple[bool, str]:
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", trash_id or ""):
+            return False, "Invalid trash item ID."
+        with self.lock:
+            src_dir = (self.trash_dir / trash_id).resolve()
+            if not str(src_dir).startswith(str(self.trash_dir.resolve())) or not src_dir.exists():
+                return False, "Trash item not found."
+            shutil.rmtree(src_dir, ignore_errors=True)
+            return True, "Permanently deleted from Trash."
+
+    def empty_trash(self) -> tuple[bool, str]:
+        with self.lock:
+            count = 0
+            if self.trash_dir.exists():
+                for entry in list(self.trash_dir.iterdir()):
+                    if entry.is_dir():
+                        shutil.rmtree(entry, ignore_errors=True)
+                        count += 1
+            return True, f"Permanently deleted {count} item(s) from Trash."
+
     def delete_session_videos(self, streamer_name: str):
         with self.lock:
             try:
@@ -1584,24 +1669,15 @@ class WatcherManager:
             if not str(creator_folder).startswith(str(self.clips_dir.resolve())):
                 return False, "Invalid streamer folder path."
             if creator_folder.exists() and creator_folder.is_dir():
-                for f in list(creator_folder.iterdir()):
-                    if f.is_file():
-                        try:
-                            f.unlink()
-                            deleted_count += 1
-                        except Exception as e:
-                            print(f"Error removing {f}: {e}")
-
-            for f in self.clips_dir.glob(f"{clean_name}*"):
-                if f.is_file():
+                for mp4 in list(creator_folder.glob("*.mp4")):
                     try:
-                        f.unlink()
+                        self._move_clip_to_trash(mp4, clean_name)
                         deleted_count += 1
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"Error trashing {mp4}: {e}")
 
-            self.add_log(f"[Delete] Deleted {deleted_count} video file(s) for '{clean_name}'. Creator profile was preserved.")
-            return True, f"Deleted {deleted_count} video file(s) for '{clean_name}'. Creator was preserved."
+            self.add_log(f"[Trash] Moved {deleted_count} video(s) for '{clean_name}' to Trash.")
+            return True, f"Moved {deleted_count} video(s) for '{clean_name}' to Trash. Creator was preserved."
 
     def delete_clip(self, clip_path_rel: str):
         with self.lock:
@@ -1620,14 +1696,12 @@ class WatcherManager:
                 return False, "Clip file not found."
 
             try:
-                target_file.unlink()
-                srt_file = target_file.with_suffix(".srt")
-                if srt_file.exists():
-                    srt_file.unlink()
-                self.add_log(f"[Delete] Deleted clip '{target_file.name}'.")
-                return True, f"Deleted clip '{target_file.name}'."
+                creator_name = target_file.parent.name
+                self._move_clip_to_trash(target_file, creator_name)
+                self.add_log(f"[Trash] Moved clip '{target_file.name}' to Trash.")
+                return True, f"Moved clip '{target_file.name}' to Trash."
             except Exception as e:
-                return False, f"Failed to delete clip: {e}"
+                return False, f"Failed to move clip to Trash: {e}"
 
     def add_log(self, text: str):
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
@@ -1904,6 +1978,7 @@ class WatcherManager:
                 "creators": creators_list,
                 "clips": clips,
                 "sessions": sessions,
+                "trash_count": len(self.list_trash()),
             }
 
 
@@ -2328,6 +2403,39 @@ def api_delete_clip_post(req: dict, user: dict = Depends(get_current_user)):
 def api_status(user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
     return manager.get_status()
+
+
+@app.get("/api/trash")
+def api_list_trash(user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
+    return {"status": "ok", "items": manager.list_trash()}
+
+
+@app.post("/api/trash/restore/{trash_id}")
+def api_restore_trash(trash_id: str, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
+    success, msg = manager.restore_from_trash(trash_id)
+    if not success:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "ok", "message": msg}
+
+
+@app.delete("/api/trash/{trash_id}")
+def api_delete_trash_item(trash_id: str, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
+    success, msg = manager.delete_from_trash(trash_id)
+    if not success:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "ok", "message": msg}
+
+
+@app.delete("/api/trash")
+def api_empty_trash(user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
+    success, msg = manager.empty_trash()
+    if not success:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "ok", "message": msg}
 
 
 @app.post("/api/open-folder")
@@ -2756,6 +2864,16 @@ def index_page():
         <span>All Sessions</span>
       </div>
       <span id="all-videos-count-badge" class="font-mono text-[10px] bg-white/10 text-neutral-200 font-bold px-2 py-0.5 rounded-md border border-white/10">0</span>
+    </button>
+
+    <!-- Trash / Recovery Button -->
+    <button onclick="openTrashModal()" id="nav-btn-trash"
+      class="w-full bg-[#121216] hover:bg-[#18181d] text-neutral-400 hover:text-neutral-200 font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10">
+      <div class="flex items-center gap-3">
+        <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+        <span>Trash</span>
+      </div>
+      <span id="trash-count-badge" class="font-mono text-[10px] bg-white/5 text-neutral-400 font-bold px-2 py-0.5 rounded-md border border-white/10">0</span>
     </button>
 
     <!-- Creators Section -->
@@ -3907,6 +4025,10 @@ def index_page():
       document.getElementById('stat-clips-today').textContent = allClipsData.length;
       document.getElementById('home-creator-count').textContent = allCreatorsData.length;
       document.getElementById('all-videos-count-badge').textContent = allClipsData.length;
+      const trashBadge = document.getElementById('trash-count-badge');
+      if (trashBadge && data.trash_count !== undefined) {
+        trashBadge.textContent = data.trash_count;
+      }
 
       // Gemini & Local AI Indicator update
       if (data.ai_active_label) {
@@ -5207,12 +5329,100 @@ def index_page():
       }
     }
 
+    // ==========================================================
+    // Trash & Undo Recovery
+    // ==========================================================
+    function openTrashModal() {
+      const m = document.getElementById('modal-trash');
+      if (m) m.classList.remove('hidden');
+      loadTrashItems();
+    }
+
+    function closeTrashModal() {
+      const m = document.getElementById('modal-trash');
+      if (m) m.classList.add('hidden');
+    }
+
+    async function loadTrashItems() {
+      const listEl = document.getElementById('trash-items-list');
+      if (!listEl) return;
+      listEl.innerHTML = `<div class="text-xs text-neutral-500 py-6 text-center">Loading Trash...</div>`;
+      try {
+        const res = await fetch('/api/trash');
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = data.items || [];
+        if (items.length === 0) {
+          listEl.innerHTML = `<div class="text-xs text-neutral-500 py-8 text-center">Trash is empty. Deleted clips appear here so you can restore them anytime.</div>`;
+          return;
+        }
+        listEl.innerHTML = items.map(item => `
+          <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-black/50 border border-white/10">
+            <div class="overflow-hidden">
+              <div class="text-xs font-semibold text-white truncate">${escapeHtml(item.filename)}</div>
+              <div class="text-[11px] text-neutral-400 font-mono truncate">${escapeHtml(item.creator)} &bull; ${item.size_mb} MB &bull; ${escapeHtml(item.deleted_at)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="restoreTrashItem('${escapeHtml(item.trash_id)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 cursor-pointer transition">
+                Restore
+              </button>
+              <button onclick="deleteTrashItemForever('${escapeHtml(item.trash_id)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer transition">
+                Delete Forever
+              </button>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        listEl.innerHTML = `<div class="text-xs text-rose-400 py-6 text-center">Failed to load Trash.</div>`;
+      }
+    }
+
+    async function restoreTrashItem(trashId) {
+      await fetch(`/api/trash/restore/${encodeURIComponent(trashId)}`, { method: 'POST' });
+      await loadTrashItems();
+      pollStatus();
+    }
+
+    async function deleteTrashItemForever(trashId) {
+      await fetch(`/api/trash/${encodeURIComponent(trashId)}`, { method: 'DELETE' });
+      await loadTrashItems();
+      pollStatus();
+    }
+
+    async function emptyAllTrash() {
+      await fetch('/api/trash', { method: 'DELETE' });
+      await loadTrashItems();
+      pollStatus();
+    }
+
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
       checkAuth();
     });
   </script>
+
+  <!-- TRASH & RECOVERY MODAL -->
+  <div id="modal-trash" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <div>
+          <h3 class="font-bold text-sm text-white">Trash &amp; Clip Recovery</h3>
+          <p class="text-[11px] text-neutral-400">Restore deleted clips or remove them permanently</p>
+        </div>
+        <button onclick="closeTrashModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
+      </div>
+      <div id="trash-items-list" class="max-h-72 overflow-y-auto space-y-2 custom-scroll"></div>
+      <div class="flex items-center justify-between pt-2 border-t border-white/10">
+        <button onclick="emptyAllTrash()" class="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer transition">
+          Empty Trash Permanently
+        </button>
+        <button onclick="closeTrashModal()" class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 text-white cursor-pointer transition">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- AUTHENTICATION GATE OVERLAY -->
   <div id="auth-gate" class="hidden fixed inset-0 z-[100] bg-[#070709]/95 backdrop-blur-md flex items-center justify-center p-4">

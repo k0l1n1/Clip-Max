@@ -243,7 +243,19 @@ def run_tests():
     print(f"25c. SSRF metadata URL rejected: code={code}")
     assert code == 400
 
-    print("=== ALL 25 API TESTS PASSED SUCCESSFULLY! ===")
+    # 26. Test Trash / Recovery endpoints
+    code, res = req("/api/trash")
+    print(f"26a. GET /api/trash: code={code}, count={len(res.get('items', []))}")
+    assert code == 200 and "items" in res
+
+    code, _ = req("/api/trash/restore/nonexistent_id", method="POST")
+    assert code == 400
+
+    code, res = req("/api/trash", method="DELETE")
+    print(f"26b. DELETE /api/trash: code={code}, res={res.get('message')}")
+    assert code == 200
+
+    print("=== ALL 26 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()
