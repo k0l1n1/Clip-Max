@@ -21,3 +21,7 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# Local secrets & workspace config
+settings.json
+creators.json

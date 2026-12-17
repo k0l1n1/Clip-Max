@@ -117,10 +117,64 @@ def save_settings(new_data: dict) -> dict:
     return current
 
 
+def _mask_secret(value: str) -> str:
+    """Mask an API key or secret so raw credentials are never returned to the browser."""
+    val = (value or "").strip()
+    if not val:
+        return ""
+    if len(val) > 8:
+        return val[:4] + "••••••••" + val[-4:]
+    return "••••••••"
+
+
+def _mask_universal_link(link: str, known_secrets: list[str] | None = None) -> str:
+    """Return a display-safe version of a link or key with any embedded secret masked."""
+    raw = (link or "").strip()
+    if not raw:
+        return ""
+    masked = raw
+    for sec in (known_secrets or []):
+        s = (sec or "").strip()
+        if s and s != "lm-studio" and s in masked:
+            masked = masked.replace(s, _mask_secret(s))
+    if masked.startswith(("AIza", "sk-")) or (not masked.startswith(("http://", "https://")) and len(masked) > 16 and "••••••••" not in masked):
+        return _mask_secret(masked)
+    if "key=" in masked:
+        masked = re.sub(r"([?&]key=)([^&]+)", lambda m: m.group(1) + _mask_secret(m.group(2)), masked)
+    return masked
+
+
+def _sanitize_detection(det: dict) -> dict:
+    """Strip raw secret values from detection payloads before sending to the browser."""
+    clean = dict(det)
+    raw_api_key = (clean.pop("api_key", "") or "").strip()
+    is_real_secret = bool(raw_api_key and raw_api_key != "lm-studio")
+    clean["has_api_key"] = is_real_secret
+    clean["masked_api_key"] = _mask_secret(raw_api_key) if is_real_secret else ""
+    if clean.get("endpoint"):
+        clean["endpoint"] = _mask_universal_link(clean["endpoint"], [raw_api_key])
+    return clean
+
+
+def _sanitize_settings(settings: dict) -> dict:
+    """Return a copy of settings with all saved API keys masked."""
+    clean = dict(settings)
+    raw_gemini = (clean.get("gemini_api_key") or "").strip()
+    raw_api = (clean.get("api_key") or "").strip()
+    secrets = [s for s in [raw_gemini, raw_api] if s and s != "lm-studio"]
+    if raw_gemini:
+        clean["gemini_api_key"] = _mask_secret(raw_gemini)
+    if raw_api and raw_api != "lm-studio":
+        clean["api_key"] = _mask_secret(raw_api)
+    if clean.get("universal_link"):
+        clean["universal_link"] = _mask_universal_link(clean["universal_link"], secrets)
+    return clean
+
+
 def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple[bool, str]:
     if not api_key:
         return False, "API key cannot be empty."
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": "Respond with OK."}]}],
         "generationConfig": {"maxOutputTokens": 10}
@@ -129,7 +183,7 @@ def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST"
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -361,7 +415,7 @@ def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
     if not api_key or not dialogue:
         return None
     model_name = settings.get("gemini_model", "gemini-1.5-flash").strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     prompt = (
         f"You are a viral YouTube Shorts and TikTok headline editor for live stream clips.\n"
         f"Creator: {creator_name}\n"
@@ -385,7 +439,7 @@ def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST"
         )
         with urllib.request.urlopen(req, timeout=6) as resp:
@@ -1884,12 +1938,33 @@ class AITestRequest(BaseModel):
 @app.post("/api/settings/ai/detect")
 def api_detect_ai(req: AIDetectRequest):
     detection = parse_and_detect_ai_link(req.api_link)
-    return {"status": "ok", "detection": detection}
+    return {"status": "ok", "detection": _sanitize_detection(detection)}
 
 
 @app.post("/api/settings/ai/universal")
 def api_save_universal_ai(req: UniversalAISettingsRequest):
-    detection = parse_and_detect_ai_link(req.api_link)
+    raw_link = (req.api_link or "").strip()
+    if not raw_link:
+        settings = load_settings()
+        provider = settings.get("provider", "builtin")
+        model = (req.model or "").strip()
+        updates = {}
+        if model:
+            if provider == "gemini":
+                updates["gemini_model"] = model
+            elif provider == "ollama":
+                updates["local_model"] = model
+            elif provider == "openai_compat":
+                updates["model"] = model
+        saved = save_settings(updates) if updates else settings
+        return {
+            "status": "ok",
+            "message": f"Updated {provider} model to {model or 'default'}.",
+            "detection": _sanitize_detection(parse_and_detect_ai_link(saved.get("universal_link", ""))),
+            "settings": _sanitize_settings(saved),
+        }
+
+    detection = parse_and_detect_ai_link(raw_link)
     provider = detection["provider"]
     model = (req.model or detection.get("model") or "").strip()
 
@@ -1913,7 +1988,7 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
 
     updates = {
         "provider": provider,
-        "universal_link": req.api_link.strip(),
+        "universal_link": raw_link,
     }
     if provider == "gemini":
         updates["gemini_api_key"] = detection.get("api_key", "").strip()
@@ -1933,8 +2008,8 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
     return {
         "status": "ok",
         "message": f"Connected to {detection['type_label']} ({model or 'default'}).",
-        "detection": detection,
-        "settings": saved
+        "detection": _sanitize_detection(detection),
+        "settings": _sanitize_settings(saved)
     }
 
 
@@ -1942,12 +2017,8 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
 def api_get_ai_settings():
     settings = load_settings()
     raw_key = settings.get("gemini_api_key", "").strip()
-    masked = ""
-    if raw_key:
-        if len(raw_key) > 8:
-            masked = raw_key[:4] + "••••••••" + raw_key[-4:]
-        else:
-            masked = "••••••••"
+    raw_api_key = settings.get("api_key", "").strip()
+    masked = _mask_secret(raw_key)
     host = settings.get("local_host", "http://127.0.0.1:11434")
     installed_ollama_models = get_ollama_models(host)
 
@@ -1960,18 +2031,20 @@ def api_get_ai_settings():
         elif settings.get("provider") == "openai_compat":
             universal_link = settings.get("api_endpoint", "")
 
-    masked_link = universal_link
-    if raw_key and raw_key in universal_link:
-        masked_link = universal_link.replace(raw_key, masked)
-    elif universal_link.startswith("sk-") and len(universal_link) > 8:
-        masked_link = universal_link[:4] + "••••••••" + universal_link[-4:]
-
-    current_detection = parse_and_detect_ai_link(universal_link)
+    active_provider = settings.get("provider", "gemini" if raw_key else "ollama")
+    masked_link = _mask_universal_link(universal_link, [raw_key, raw_api_key])
+    has_saved_secret = bool(
+        (active_provider == "gemini" and raw_key)
+        or (active_provider == "openai_compat" and raw_api_key and raw_api_key != "lm-studio")
+        or ("••••••••" in masked_link)
+    )
+    current_detection = _sanitize_detection(parse_and_detect_ai_link(universal_link))
 
     return {
         "provider": settings.get("provider", "gemini" if raw_key else "ollama"),
-        "universal_link": universal_link,
+        "universal_link": masked_link,
         "masked_link": masked_link,
+        "has_saved_secret": has_saved_secret,
         "detection": current_detection,
         "gemini_has_key": bool(raw_key),
         "gemini_masked_key": masked,
@@ -2011,13 +2084,14 @@ def api_save_ai_settings(req: AISettingsRequest):
     return {
         "status": "ok",
         "message": f"AI Settings saved (Provider: {saved.get('provider')}).",
-        "settings": saved
+        "settings": _sanitize_settings(saved)
     }
 
 
 @app.post("/api/settings/ai/test")
 def api_test_ai(req: AITestRequest):
     provider = req.provider
+    settings = load_settings()
     if req.api_link:
         det = parse_and_detect_ai_link(req.api_link)
         provider = det["provider"]
@@ -2046,29 +2120,29 @@ def api_test_ai(req: AITestRequest):
         elif provider == "builtin":
             return {"status": "ok", "message": "Built-in offline heuristic rule engine is ready (zero network needed)."}
 
+    if not provider:
+        provider = settings.get("provider", "builtin")
+
     if provider == "gemini":
-        key = (req.gemini_api_key or "").strip()
-        if not key:
-            settings = load_settings()
-            key = settings.get("gemini_api_key", "").strip()
+        key = (req.gemini_api_key or "").strip() or settings.get("gemini_api_key", "").strip()
         if not key:
             raise HTTPException(status_code=400, detail="No Gemini API key provided or saved.")
-        model = req.gemini_model or "gemini-1.5-flash"
+        model = req.model or req.gemini_model or settings.get("gemini_model") or "gemini-1.5-flash"
         ok, msg = test_gemini_key(key, model)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
         return {"status": "ok", "message": msg}
     elif provider == "ollama":
-        host = (req.local_host or "http://127.0.0.1:11434").strip()
-        model = (req.local_model or "gemma2:9b").strip()
+        host = (req.local_host or settings.get("local_host") or "http://127.0.0.1:11434").strip()
+        model = (req.model or req.local_model or settings.get("local_model") or "gemma2:9b").strip()
         ok, msg = test_ollama_model(model, host)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
         return {"status": "ok", "message": msg}
     elif provider == "openai_compat":
-        endpoint = (req.api_endpoint or "https://api.openai.com/v1").strip()
-        key = (req.api_key or "").strip()
-        model = (req.model or "gpt-4o-mini").strip()
+        endpoint = (req.api_endpoint or settings.get("api_endpoint") or "https://api.openai.com/v1").strip()
+        key = (req.api_key or settings.get("api_key") or "").strip()
+        model = (req.model or settings.get("model") or "gpt-4o-mini").strip()
         ok, msg = test_openai_compat(endpoint, key, model)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
@@ -4222,6 +4296,7 @@ def index_page():
     // ==========================================================
     let currentAIProvider = 'ollama';
     let currentAIDetection = null;
+    let hasSavedAISecret = false;
     let detectDebounceTimer = null;
 
     function openGeminiModal() {
@@ -4241,6 +4316,7 @@ def index_page():
       const inp = document.getElementById('modal-input-universal-link');
       if (inp) {
         inp.value = '';
+        inp.placeholder = 'Paste Gemini key (AIza...), Ollama URL (http://127.0.0.1:11434), OpenAI, or Groq...';
         onUniversalLinkInput('');
       }
     }
@@ -4426,13 +4502,14 @@ def index_page():
       }
     }
 
-    async function saveUniversalAI() {
+    async function saveUniversalAI(overrideLink = null) {
       const inp = document.getElementById('modal-input-universal-link');
       const modelSelect = document.getElementById('universal-select-model');
       const fb = document.getElementById('universal-feedback');
       const saveBtn = document.getElementById('btn-universal-save');
 
-      const rawLink = inp ? inp.value.trim() : '';
+      const typedLink = inp ? inp.value.trim() : '';
+      const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
       const model = modelSelect ? modelSelect.value : '';
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
@@ -4447,13 +4524,16 @@ def index_page():
           body: JSON.stringify({
             api_link: rawLink,
             model: model,
-            validate: false
+            validate_connection: false
           })
         });
         const data = await res.json();
         if (res.ok) {
           fb.className = "p-3 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
           fb.textContent = "✓ " + data.message;
+          if (inp && hasSavedAISecret && rawLink !== 'builtin') {
+            inp.value = '';
+          }
           loadAISettings();
           setTimeout(() => closeGeminiModal(), 1100);
         } else {
@@ -4469,8 +4549,9 @@ def index_page():
     }
 
     async function resetToBuiltin() {
+      hasSavedAISecret = false;
       clearUniversalInput();
-      await saveUniversalAI();
+      await saveUniversalAI('builtin');
     }
 
     function updateAISummaryBadges(provider, activeLabel, isConfigured) {
@@ -4514,23 +4595,29 @@ def index_page():
         const data = await res.json();
         
         currentAIProvider = data.provider || 'ollama';
+        hasSavedAISecret = Boolean(data.has_saved_secret);
 
         const inp = document.getElementById('modal-input-universal-link');
-        if (inp && !inp.value && data.universal_link) {
-          inp.value = data.universal_link;
+        if (inp) {
+          if (hasSavedAISecret) {
+            inp.value = '';
+            inp.placeholder = `Saved: ${data.masked_link || '••••••••'} (paste new key to replace)`;
+          } else if (!inp.value && data.masked_link) {
+            inp.value = data.masked_link;
+          }
         }
 
         if (data.detection) {
           renderDetectionUI(data.detection);
-        } else if (data.universal_link) {
-          runClientAIDetection(data.universal_link);
+        } else if (data.masked_link) {
+          runClientAIDetection(data.masked_link);
         }
 
         const label = (currentAIProvider === 'gemini')
           ? (data.gemini_has_key ? `Gemini (${(data.gemini_model || '').replace('gemini-', '')})` : "Add Gemini Key")
           : (currentAIProvider === 'ollama' ? `Local (${data.local_model || 'gemma2:9b'})` : (currentAIProvider === 'openai_compat' ? `AI (${data.model || 'API'})` : "Built-in Offline"));
         
-        updateAISummaryBadges(currentAIProvider, label, data.gemini_has_key || (data.universal_link && data.universal_link.length > 5));
+        updateAISummaryBadges(currentAIProvider, label, hasSavedAISecret || data.gemini_has_key || (data.masked_link && data.masked_link.length > 5));
       } catch (err) {
         console.error("AI settings load error:", err);
       }

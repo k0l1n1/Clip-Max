@@ -140,6 +140,25 @@ def run_tests():
     code, res = req("/api/settings/ai/detect", method="POST", data={"api_link": "AIzaSyTestMockKey12345"})
     print(f"20b. Detect Gemini: code={code}, provider={res.get('detection', {}).get('provider')}")
     assert code == 200 and res["detection"]["provider"] == "gemini"
+    assert "AIzaSyTestMockKey12345" not in json.dumps(res), "Raw API key must not be echoed in detect response!"
+
+    # 20d. Verify saved secret keys are never leaked in /api/settings/ai or /api/settings/ai/universal
+    code, res = req("/api/settings/ai/universal", method="POST", data={
+        "api_link": "AIzaSySecretLeakCheck9876",
+        "model": "gemini-1.5-flash",
+        "validate_connection": False
+    })
+    assert code == 200
+    assert "AIzaSySecretLeakCheck9876" not in json.dumps(res), "Raw API key leaked in /universal response!"
+
+    code, res = req("/api/settings/ai")
+    assert code == 200
+    assert "AIzaSySecretLeakCheck9876" not in json.dumps(res), "Raw API key leaked in GET /api/settings/ai!"
+    assert res.get("has_saved_secret") is True and "••••" in (res.get("masked_link") or "")
+    print(f"20d. Secret masking check passed: masked_link={res.get('masked_link')}")
+
+    # Clean up mock Gemini key after test
+    req("/api/settings/gemini", method="DELETE")
 
     code, res = req("/api/settings/ai/detect", method="POST", data={"api_link": "http://localhost:1234/v1"})
     print(f"20c. Detect LM Studio: code={code}, provider={res.get('detection', {}).get('provider')}")

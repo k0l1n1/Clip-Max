@@ -3,6 +3,9 @@
   "gemini_api_key": "",
   "local_host": "http://127.0.0.1:11434",
   "local_model": "gemma2:9b",
-  "provider": "builtin",
-  "universal_link": "builtin"
+  "provider": "openai_compat",
+  "universal_link": "http://127.0.0.1:1234/v1",
+  "api_endpoint": "http://127.0.0.1:1234/v1",
+  "api_key": "lm-studio",
+  "model": "meta-llama/llama-3.3-70b-instruct"
 }
