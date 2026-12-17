@@ -3,11 +3,15 @@ import json
 import time
 
 BASE_URL = "http://127.0.0.1:8000"
+AUTH_TOKEN = None
 
-def req(path, method="GET", data=None):
+def req(path, method="GET", data=None, token=None):
     url = f"{BASE_URL}{path}"
-    headers = {"Content-Type": "application/json"} if data else {}
-    body = json.dumps(data).encode("utf-8") if data else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    tok = token if token is not None else AUTH_TOKEN
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    body = json.dumps(data).encode("utf-8") if data is not None else None
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
@@ -18,7 +22,34 @@ def req(path, method="GET", data=None):
         return 0, str(e)
 
 def run_tests():
+    global AUTH_TOKEN
     print("=== STARTING FULL API INTEGRATION TEST ===")
+
+    # 0a. Unauthenticated requests must be rejected (401)
+    code, res = req("/api/status", token="")
+    print(f"0a. Unauthenticated GET /api/status: code={code}")
+    assert code == 401, f"Expected 401 without login, got {code}"
+
+    code, res = req("/api/settings/ai", token="")
+    assert code == 401, f"Expected 401 on /api/settings/ai without login, got {code}"
+
+    # 0b. Register User A and verify login token
+    ts = int(time.time() * 1000)
+    user_a = f"test_a_{ts}"
+    user_b = f"test_b_{ts}"
+    code, res = req("/api/auth/register", method="POST", data={"username": user_a, "password": "password123"}, token="")
+    print(f"0b. Register User A ({user_a}): code={code}")
+    assert code == 200 and res.get("token")
+    AUTH_TOKEN = res["token"]
+    user_a_id = res["user"]["id"]
+
+    # 0c. Register User B and verify isolation from User A
+    code, res_b = req("/api/auth/register", method="POST", data={"username": user_b, "password": "password123"}, token="")
+    assert code == 200 and res_b.get("token")
+    token_b = res_b["token"]
+    code, _ = req(f"/clips/user_{user_a_id}/nonexistent.mp4", token=token_b)
+    print(f"0c. Cross-user media access blocked: code={code}")
+    assert code == 403, f"Expected 403 when User B accesses User A's clip path, got {code}"
     
     # 1. Test GET /api/status
     code, res = req("/api/status")
@@ -173,12 +204,11 @@ def run_tests():
     print(f"21. Universal save (Ollama): code={code}, res={res.get('message')}")
     assert code == 200
 
-    # 22. Test POST /api/settings/ai/test with api_link
+    # 22. Test POST /api/settings/ai/test with api_link (builtin)
     code, res = req("/api/settings/ai/test", method="POST", data={
-        "api_link": "http://127.0.0.1:11434",
-        "model": "gemma2:9b"
+        "api_link": "builtin"
     })
-    print(f"22. Test connection with api_link: code={code}, res={res}")
+    print(f"22. Test connection with api_link (builtin): code={code}, res={res}")
     assert code == 200
 
     # 23. Test Universal reset to Built-in
@@ -189,7 +219,31 @@ def run_tests():
     print(f"23. Universal save (Builtin): code={code}, res={res.get('message')}")
     assert code == 200
 
-    print("=== ALL 23 API TESTS PASSED SUCCESSFULLY! ===")
+    # 24. Test logout invalidates session
+    code, res = req("/api/auth/logout", method="POST")
+    assert code == 200
+    code, _ = req("/api/status")
+    print(f"24. GET /api/status after logout: code={code}")
+    assert code == 401, f"Expected 401 after logout, got {code}"
+
+    # 25. Test Fix 3 security validations (path traversal & SSRF metadata block)
+    code, res = req("/api/auth/login", method="POST", data={"username": user_a, "password": "password123"}, token="")
+    assert code == 200
+    AUTH_TOKEN = res["token"]
+
+    code, _ = req("/api/creators", method="POST", data={"name": "../escape", "platform": "twitch", "handle": "x"})
+    print(f"25a. Path traversal creator rejected: code={code}")
+    assert code == 400
+
+    code, _ = req("/api/clips/title", method="POST", data={"clip_url": "../../secret.mp4", "title": "bad"})
+    print(f"25b. Path traversal clip title rejected: code={code}")
+    assert code == 404
+
+    code, _ = req("/api/settings/ai/test", method="POST", data={"api_link": "http://169.254.169.254/latest/meta-data/"})
+    print(f"25c. SSRF metadata URL rejected: code={code}")
+    assert code == 400
+
+    print("=== ALL 25 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()

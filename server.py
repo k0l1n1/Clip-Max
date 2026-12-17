@@ -15,22 +15,27 @@ Clip Max - Viral Shorts Studio Web Dashboard:
 import argparse
 import collections
 import datetime
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi import Depends, FastAPI, HTTPException, UploadFile, File, Form, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -47,12 +52,18 @@ from clip_watcher import (
 
 app = FastAPI(title="clip-watcher Studio")
 
+_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 WORKSPACE_DIR = Path(__file__).resolve().parent
@@ -63,57 +74,256 @@ CLIPS_DIR = RECORDINGS_BASE_DIR / "clips"
 STATIC_DIR = WORKSPACE_DIR / "static"
 CREATORS_FILE = WORKSPACE_DIR / "creators.json"
 SETTINGS_FILE = WORKSPACE_DIR / "settings.json"
+DB_PATH = WORKSPACE_DIR / "clipmax.db"
+SESSION_COOKIE_NAME = "clipmax_session"
+SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
 
 RECORDINGS_BASE_DIR.mkdir(parents=True, exist_ok=True)
 REC_DIR.mkdir(parents=True, exist_ok=True)
 CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
 
+_DB_LOCK = threading.RLock()
 
-def load_settings() -> dict:
-    data = {}
+
+@contextmanager
+def get_db():
+    with _DB_LOCK:
+        conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def init_db():
+    with get_db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                password_salt TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                expires_at REAL NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS creators (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                handle TEXT NOT NULL,
+                avatar TEXT NOT NULL,
+                UNIQUE(user_id, name),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_ai_settings (
+                user_id INTEGER PRIMARY KEY,
+                provider TEXT NOT NULL DEFAULT 'builtin',
+                gemini_api_key TEXT NOT NULL DEFAULT '',
+                gemini_model TEXT NOT NULL DEFAULT 'gemini-1.5-flash',
+                local_host TEXT NOT NULL DEFAULT 'http://127.0.0.1:11434',
+                local_model TEXT NOT NULL DEFAULT 'gemma2:9b',
+                universal_link TEXT NOT NULL DEFAULT '',
+                api_endpoint TEXT NOT NULL DEFAULT 'https://api.openai.com/v1',
+                api_key TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+
+
+init_db()
+
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_BUCKETS: dict[str, collections.deque] = {}
+MAX_UPLOAD_BYTES = 250 * 1024 * 1024  # 250 MB hard cap
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+
+
+def _check_rate_limit(bucket_key: str, max_calls: int, window_sec: int = 60):
+    now = time.time()
+    with _RATE_LIMIT_LOCK:
+        q = _RATE_LIMIT_BUCKETS.setdefault(bucket_key, collections.deque())
+        cutoff = now - window_sec
+        while q and q[0] < cutoff:
+            q.popleft()
+        if len(q) >= max_calls:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many requests. Please wait a moment before trying again (limit: {max_calls}/{window_sec}s).",
+            )
+        q.append(now)
+
+
+def _sanitize_creator_name(name: str) -> str:
+    clean = (name or "").strip()
+    if not clean or ".." in clean or "/" in clean or "\\" in clean or clean.startswith((".", "_")):
+        raise ValueError("Invalid creator name. Avoid '/', '\\', '..', or leading '.'/'_'.")
+    if not re.fullmatch(r"[a-zA-Z0-9 _.-]{1,40}", clean):
+        raise ValueError("Creator name must be 1-40 characters (letters, numbers, spaces, '.', '_', '-').")
+    return clean
+
+
+def _validate_ai_url(url: str) -> None:
+    raw = (url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return
+    import urllib.parse
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        raise HTTPException(status_code=400, detail="Invalid AI endpoint URL.")
+    if host in ("169.254.169.254", "metadata.google.internal", "metadata"):
+        raise HTTPException(status_code=400, detail="Blocked metadata endpoint URL.")
+
+
+def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
+    s = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), s.encode("utf-8"), 200_000).hex()
+    return digest, s
+
+
+def _verify_password(password: str, expected_hash: str, salt: str) -> bool:
+    actual_hash, _ = _hash_password(password, salt)
+    return hmac.compare_digest(actual_hash, expected_hash)
+
+
+def _extract_session_token(request: Request) -> str:
+    token = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if not token:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+    return token
+
+
+def get_optional_user(request: Request) -> dict | None:
+    token = _extract_session_token(request)
+    if not token:
+        return None
+    now = time.time()
+    with get_db() as conn:
+        row = conn.execute(
+            """
+            SELECT u.id, u.username, s.expires_at
+            FROM auth_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = ?
+            """,
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        if float(row["expires_at"]) <= now:
+            conn.execute("DELETE FROM auth_sessions WHERE token = ?", (token,))
+            return None
+        return {"id": int(row["id"]), "username": str(row["username"])}
+
+
+def get_current_user(request: Request) -> dict:
+    user = get_optional_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required. Please sign in.")
+    return user
+
+
+def get_user_dirs(user_id: int) -> tuple[Path, Path]:
+    user_clips = CLIPS_DIR / f"user_{user_id}"
+    user_rec = REC_DIR / f"user_{user_id}"
+    user_clips.mkdir(parents=True, exist_ok=True)
+    user_rec.mkdir(parents=True, exist_ok=True)
+    return user_clips, user_rec
+
+
+def load_settings(user_id: int | None = None) -> dict:
+    data = {
+        "provider": "builtin",
+        "gemini_api_key": "",
+        "gemini_model": "gemini-1.5-flash",
+        "local_host": "http://127.0.0.1:11434",
+        "local_model": "gemma2:9b",
+        "universal_link": "",
+        "api_endpoint": "https://api.openai.com/v1",
+        "api_key": "",
+        "model": "gpt-4o-mini",
+    }
+    if user_id is not None:
+        with get_db() as conn:
+            row = conn.execute("SELECT * FROM user_ai_settings WHERE user_id = ?", (user_id,)).fetchone()
+            if row:
+                for k in data.keys():
+                    if k in row.keys() and row[k] is not None:
+                        data[k] = row[k]
+        return data
+
     if SETTINGS_FILE.exists():
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                file_data = json.load(f)
+                if isinstance(file_data, dict):
+                    data.update(file_data)
         except Exception as e:
             print(f"[Settings] Read error: {e}")
-    if not data.get("gemini_api_key"):
-        env_k = os.environ.get("GEMINI_API_KEY", "")
-        if env_k:
-            data["gemini_api_key"] = env_k
-    if not data.get("gemini_model"):
-        data["gemini_model"] = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
-    if not data.get("local_host"):
-        data["local_host"] = os.environ.get("LOCAL_AI_HOST", "http://127.0.0.1:11434")
-    if not data.get("local_model"):
-        data["local_model"] = os.environ.get("LOCAL_AI_MODEL", "gemma2:9b")
-    if not data.get("provider"):
-        # Auto-detect default provider: use Gemini if key exists, otherwise Ollama
-        if data.get("gemini_api_key"):
-            data["provider"] = "gemini"
-        else:
-            data["provider"] = "ollama"
     return data
 
 
-def save_settings(new_data: dict) -> dict:
-    current = load_settings()
+def save_settings(new_data: dict, user_id: int | None = None) -> dict:
+    current = load_settings(user_id)
     current.update(new_data)
+    if user_id is not None:
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_ai_settings (
+                    user_id, provider, gemini_api_key, gemini_model,
+                    local_host, local_model, universal_link, api_endpoint, api_key, model
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    provider = excluded.provider,
+                    gemini_api_key = excluded.gemini_api_key,
+                    gemini_model = excluded.gemini_model,
+                    local_host = excluded.local_host,
+                    local_model = excluded.local_model,
+                    universal_link = excluded.universal_link,
+                    api_endpoint = excluded.api_endpoint,
+                    api_key = excluded.api_key,
+                    model = excluded.model
+                """,
+                (
+                    user_id,
+                    current.get("provider", "builtin"),
+                    current.get("gemini_api_key", ""),
+                    current.get("gemini_model", "gemini-1.5-flash"),
+                    current.get("local_host", "http://127.0.0.1:11434"),
+                    current.get("local_model", "gemma2:9b"),
+                    current.get("universal_link", ""),
+                    current.get("api_endpoint", "https://api.openai.com/v1"),
+                    current.get("api_key", ""),
+                    current.get("model", "gpt-4o-mini"),
+                ),
+            )
+        return current
+
     try:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(current, f, indent=2)
     except Exception as e:
         print(f"[Settings] Write error: {e}")
-    if current.get("gemini_api_key"):
-        os.environ["GEMINI_API_KEY"] = current["gemini_api_key"]
-    else:
-        if "GEMINI_API_KEY" in os.environ:
-            del os.environ["GEMINI_API_KEY"]
-    if current.get("gemini_model"):
-        os.environ["GEMINI_MODEL"] = current["gemini_model"]
-    if current.get("local_model"):
-        os.environ["LOCAL_AI_MODEL"] = current["local_model"]
     return current
 
 
@@ -409,8 +619,8 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
     }
 
 
-def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
-    settings = load_settings()
+def call_gemini_title_generator(dialogue: str, creator_name: str, user_id: int | None = None) -> str | None:
+    settings = load_settings(user_id)
     api_key = settings.get("gemini_api_key", "").strip()
     if not api_key or not dialogue:
         return None
@@ -459,8 +669,8 @@ def call_gemini_title_generator(dialogue: str, creator_name: str) -> str | None:
     return None
 
 
-def call_ollama_title_generator(dialogue: str, creator_name: str) -> str | None:
-    settings = load_settings()
+def call_ollama_title_generator(dialogue: str, creator_name: str, user_id: int | None = None) -> str | None:
+    settings = load_settings(user_id)
     model_name = settings.get("local_model", "gemma2:9b").strip()
     host = settings.get("local_host", "http://127.0.0.1:11434").strip()
     if not dialogue:
@@ -505,8 +715,8 @@ def call_ollama_title_generator(dialogue: str, creator_name: str) -> str | None:
     return None
 
 
-def call_openai_compat_title_generator(dialogue: str, creator_name: str) -> str | None:
-    settings = load_settings()
+def call_openai_compat_title_generator(dialogue: str, creator_name: str, user_id: int | None = None) -> str | None:
+    settings = load_settings(user_id)
     endpoint = settings.get("api_endpoint", "https://api.openai.com/v1").strip()
     api_key = settings.get("api_key", "").strip()
     model = settings.get("model", "gpt-4o-mini").strip()
@@ -559,31 +769,31 @@ def call_openai_compat_title_generator(dialogue: str, creator_name: str) -> str 
     return None
 
 
-def call_ai_title_generator(dialogue: str, creator_name: str) -> str | None:
-    settings = load_settings()
+def call_ai_title_generator(dialogue: str, creator_name: str, user_id: int | None = None) -> str | None:
+    settings = load_settings(user_id)
     provider = settings.get("provider", "gemini" if settings.get("gemini_api_key") else "ollama")
 
     if provider == "builtin":
         return None
 
     if provider == "ollama":
-        res = call_ollama_title_generator(dialogue, creator_name)
+        res = call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
         if res:
             return res
         if settings.get("gemini_api_key"):
-            return call_gemini_title_generator(dialogue, creator_name)
+            return call_gemini_title_generator(dialogue, creator_name, user_id=user_id)
     elif provider == "openai_compat":
-        res = call_openai_compat_title_generator(dialogue, creator_name)
+        res = call_openai_compat_title_generator(dialogue, creator_name, user_id=user_id)
         if res:
             return res
-        return call_ollama_title_generator(dialogue, creator_name)
+        return call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
     else:
         # Default or Gemini
-        res = call_gemini_title_generator(dialogue, creator_name)
+        res = call_gemini_title_generator(dialogue, creator_name, user_id=user_id)
         if res:
             return res
         # Fall back to local Ollama if gemini failed or has no key
-        return call_ollama_title_generator(dialogue, creator_name)
+        return call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
 
     return None
 
@@ -613,13 +823,33 @@ try:
 except Exception as _e:
     print(f"[Storage Migration] Warning: {_e}")
 
-# Mount static files for /clips, /rec, and /static so HTML5 video players support HTTP 206 Range requests
-app.mount("/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
-app.mount("/rec", StaticFiles(directory=str(REC_DIR)), name="rec")
+# Static assets (default avatars/icons) remain public; user clips and recordings require authentication.
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | None = None) -> str:
+def _serve_protected_media(base_dir: Path, owner_id: int, file_path: str, current_user: dict):
+    if int(current_user["id"]) != int(owner_id):
+        raise HTTPException(status_code=403, detail="Access denied: you do not own this file.")
+    user_root = (base_dir / f"user_{owner_id}").resolve()
+    target = (user_root / file_path).resolve()
+    if not str(target).startswith(str(user_root) + os.sep) and target != user_root:
+        raise HTTPException(status_code=403, detail="Invalid file path.")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Media file not found.")
+    return FileResponse(path=str(target))
+
+
+@app.get("/clips/user_{owner_id}/{file_path:path}")
+def serve_user_clip(owner_id: int, file_path: str, user: dict = Depends(get_current_user)):
+    return _serve_protected_media(CLIPS_DIR, owner_id, file_path, user)
+
+
+@app.get("/rec/user_{owner_id}/{file_path:path}")
+def serve_user_recording(owner_id: int, file_path: str, user: dict = Depends(get_current_user)):
+    return _serve_protected_media(REC_DIR, owner_id, file_path, user)
+
+
+def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | None = None, user_id: int | None = None, allow_ai: bool = False) -> str:
     """
     Generates high-converting, eye-catching, audience-attracting viral short titles
     tailored specifically to the clip's transcript, context, creator, and key moments.
@@ -667,9 +897,9 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
         except Exception:
             pass
 
-    # 4. Try AI Title Generation (Gemini Cloud API or Local Ollama)
-    if dialogue and srt_file:
-        ai_title = call_ai_title_generator(dialogue, c_name)
+    # 4. Try AI Title Generation only when explicitly allowed (never inside /api/status polling)
+    if allow_ai and dialogue and srt_file:
+        ai_title = call_ai_title_generator(dialogue, c_name, user_id=user_id)
         if ai_title:
             try:
                 title_file = srt_file.with_suffix(".title")
@@ -812,22 +1042,32 @@ def get_stream_reference_info(creator_name: str, platform: str = "twitch") -> tu
     return title, category
 
 
-def get_session_thumbnail(creator_name: str) -> str:
+def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_dir: Path | None = None, rec_dir: Path | None = None) -> str:
     """
     Extracts an actual 16:9 thumbnail frame from the recording or clip of the stream.
     """
-    out_thumb = THUMBS_DIR / f"{creator_name.lower()}_session.jpg"
+    c_root = clips_dir or CLIPS_DIR
+    r_root = rec_dir or REC_DIR
+    if user_id is not None:
+        thumbs_root = c_root / "_thumbs"
+        thumbs_root.mkdir(parents=True, exist_ok=True)
+        out_thumb = thumbs_root / f"{creator_name.lower()}_session.jpg"
+        thumb_url = f"/clips/user_{user_id}/_thumbs/{out_thumb.name}"
+    else:
+        out_thumb = THUMBS_DIR / f"{creator_name.lower()}_session.jpg"
+        thumb_url = f"/static/thumbs/{out_thumb.name}"
+
     if out_thumb.exists() and out_thumb.stat().st_size > 1000:
-        return f"/static/thumbs/{out_thumb.name}"
+        return thumb_url
 
     # Try rec file first
-    rec_files = sorted(list(REC_DIR.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
+    rec_files = sorted(list(r_root.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
     video_source = None
     if rec_files and rec_files[0].stat().st_size > 100000:
         video_source = rec_files[0]
     else:
         # Fallback to clip
-        c_clips = list((CLIPS_DIR / creator_name).glob("*.mp4"))
+        c_clips = list((c_root / creator_name).glob("*.mp4"))
         if c_clips:
             video_source = c_clips[0]
 
@@ -836,18 +1076,20 @@ def get_session_thumbnail(creator_name: str) -> str:
             cmd = ["ffmpeg", "-y", "-ss", "00:00:04", "-i", str(video_source), "-vframes", "1", "-q:v", "2", str(out_thumb)]
             subprocess.run(cmd, capture_output=True, timeout=10)
             if out_thumb.exists():
-                return f"/static/thumbs/{out_thumb.name}"
+                return thumb_url
         except Exception:
             pass
 
     return f"/static/avatars/{creator_name.lower()}.png"
 
 
-def get_session_duration(creator_name: str) -> str:
+def get_session_duration(creator_name: str, clips_dir: Path | None = None, rec_dir: Path | None = None) -> str:
     """
     Gets the actual duration of the stream recording using ffprobe.
     """
-    rec_files = sorted(list(REC_DIR.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
+    c_root = clips_dir or CLIPS_DIR
+    r_root = rec_dir or REC_DIR
+    rec_files = sorted(list(r_root.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
     if rec_files and rec_files[0].stat().st_size > 100000:
         target = rec_files[0]
         try:
@@ -861,7 +1103,7 @@ def get_session_duration(creator_name: str) -> str:
         except Exception:
             pass
 
-    c_clips = list((CLIPS_DIR / creator_name).glob("*.mp4"))
+    c_clips = list((c_root / creator_name).glob("*.mp4"))
     total_sec = max(30, len(c_clips) * 30)
     return f"{total_sec // 60:02d}:{total_sec % 60:02d} long"
 
@@ -959,7 +1201,7 @@ class CreatorSession:
         target_info = resolve_stream_target(self.handle or self.name)
         self.manager.add_log(f"▶️ Starting stream recording for {self.platform.upper()}: {self.stream_url} ({self.name})...")
 
-        self.recorder = StreamRecorder(target_info=target_info, quality=self.quality, rec_dir=REC_DIR)
+        self.recorder = StreamRecorder(target_info=target_info, quality=self.quality, rec_dir=self.manager.rec_dir)
         started = self.recorder.start()
         if not started:
             self.is_running = False
@@ -969,7 +1211,7 @@ class CreatorSession:
         self.clip_processor = ClipProcessor(
             rec_path=self.recorder.rec_path,
             streamer_name=self.name,
-            clips_dir=CLIPS_DIR,
+            clips_dir=self.manager.clips_dir,
             whisper_model=self.whisper_model,
             enable_whisper=True,
             on_log=self.manager.add_log,
@@ -1060,7 +1302,7 @@ class CreatorSession:
 
         rec_path = self.recorder.rec_path
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        target_dir = CLIPS_DIR / self.name
+        target_dir = self.manager.clips_dir / self.name
         target_dir.mkdir(parents=True, exist_ok=True)
         out_mp4 = target_dir / f"{self.name}_{timestamp}_custom_record_{int(duration)}s.mp4"
         out_srt = out_mp4.with_suffix(".srt")
@@ -1146,13 +1388,16 @@ class CreatorSession:
 
 
 class WatcherManager:
-    """Manages multi-creator concurrent recording, chat monitoring, and parallel clipping."""
+    """Manages multi-creator concurrent recording, chat monitoring, and parallel clipping per user."""
 
-    def __init__(self):
+    def __init__(self, user_id: int):
+        self.user_id = int(user_id)
+        self.clips_dir, self.rec_dir = get_user_dirs(self.user_id)
         self.lock = threading.RLock()
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
         self.live_status = {}
+        self._ai_titled_stems = set()
         self.creators = self._load_creators()
         self.sessions = {}
 
@@ -1236,39 +1481,54 @@ class WatcherManager:
         return self.live_status.get(c_name.lower(), False)
 
     def _load_creators(self) -> dict:
-        """Loads creators from creators.json or initializes with defaults."""
+        """Loads this user's creators from the SQLite database (seeding defaults on first sign-up)."""
         default_creators = {
             "IShowSpeed": {"name": "IShowSpeed", "platform": "youtube", "handle": "https://www.youtube.com/@IShowSpeed/live", "avatar": "/static/avatars/ishowspeed.png"},
             "Jynxzi": {"name": "Jynxzi", "platform": "twitch", "handle": "jynxzi", "avatar": "/static/avatars/jynxzi.png"},
             "KaiCenat": {"name": "KaiCenat", "platform": "twitch", "handle": "kaicenat", "avatar": "/static/avatars/kaicenat.png"},
             "MrBeast": {"name": "MrBeast", "platform": "youtube", "handle": "https://www.youtube.com/@MrBeast", "avatar": "/static/avatars/mrbeast.png"},
         }
-
-        if CREATORS_FILE.exists():
-            try:
-                with open(CREATORS_FILE, "r", encoding="utf-8") as f:
-                    saved = json.load(f)
-                    if isinstance(saved, dict) and len(saved) > 0:
-                        return saved
-            except Exception:
-                pass
-
-        return default_creators
+        loaded = {}
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT name, platform, handle, avatar FROM creators WHERE user_id = ? ORDER BY id ASC",
+                (self.user_id,),
+            ).fetchall()
+            for r in rows:
+                loaded[r["name"]] = {
+                    "name": r["name"],
+                    "platform": r["platform"],
+                    "handle": r["handle"],
+                    "avatar": r["avatar"],
+                }
+            if not loaded:
+                for c in default_creators.values():
+                    conn.execute(
+                        "INSERT OR IGNORE INTO creators (user_id, name, platform, handle, avatar) VALUES (?, ?, ?, ?, ?)",
+                        (self.user_id, c["name"], c["platform"], c["handle"], c["avatar"]),
+                    )
+                return default_creators
+        return loaded
 
     def _save_creators(self):
-        try:
-            with open(CREATORS_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.creators, f, indent=2)
-        except Exception:
-            pass
+        with get_db() as conn:
+            conn.execute("DELETE FROM creators WHERE user_id = ?", (self.user_id,))
+            for c in self.creators.values():
+                conn.execute(
+                    "INSERT INTO creators (user_id, name, platform, handle, avatar) VALUES (?, ?, ?, ?, ?)",
+                    (self.user_id, c["name"], c.get("platform", "twitch"), c.get("handle", c["name"]), c.get("avatar", "")),
+                )
 
     def add_creator(self, name: str, handle: str, platform: str = "twitch", avatar: str = None):
         with self.lock:
-            clean_name = name.strip()
-            if not clean_name:
-                return False, "Creator name cannot be empty."
+            try:
+                clean_name = _sanitize_creator_name(name)
+            except ValueError as e:
+                return False, str(e)
 
-            creator_folder = CLIPS_DIR / clean_name
+            creator_folder = (self.clips_dir / clean_name).resolve()
+            if not str(creator_folder).startswith(str(self.clips_dir.resolve())):
+                return False, "Invalid creator folder path."
             creator_folder.mkdir(parents=True, exist_ok=True)
 
             if not avatar:
@@ -1305,7 +1565,7 @@ class WatcherManager:
             self._save_creators()
 
             if delete_clips:
-                creator_folder = CLIPS_DIR / clean_name
+                creator_folder = self.clips_dir / clean_name
                 if creator_folder.exists() and creator_folder.is_dir():
                     shutil.rmtree(creator_folder, ignore_errors=True)
 
@@ -1314,12 +1574,15 @@ class WatcherManager:
 
     def delete_session_videos(self, streamer_name: str):
         with self.lock:
-            clean_name = streamer_name.strip()
-            if not clean_name:
-                return False, "Streamer name cannot be empty."
+            try:
+                clean_name = _sanitize_creator_name(streamer_name)
+            except ValueError as e:
+                return False, str(e)
 
             deleted_count = 0
-            creator_folder = CLIPS_DIR / clean_name
+            creator_folder = (self.clips_dir / clean_name).resolve()
+            if not str(creator_folder).startswith(str(self.clips_dir.resolve())):
+                return False, "Invalid streamer folder path."
             if creator_folder.exists() and creator_folder.is_dir():
                 for f in list(creator_folder.iterdir()):
                     if f.is_file():
@@ -1329,7 +1592,7 @@ class WatcherManager:
                         except Exception as e:
                             print(f"Error removing {f}: {e}")
 
-            for f in CLIPS_DIR.glob(f"{clean_name}*"):
+            for f in self.clips_dir.glob(f"{clean_name}*"):
                 if f.is_file():
                     try:
                         f.unlink()
@@ -1343,11 +1606,14 @@ class WatcherManager:
     def delete_clip(self, clip_path_rel: str):
         with self.lock:
             clean_rel = clip_path_rel.strip().lstrip("/").replace("\\", "/")
-            if "clips/" in clean_rel:
+            user_prefix = f"clips/user_{self.user_id}/"
+            if user_prefix in clean_rel:
+                clean_rel = clean_rel.split(user_prefix, 1)[1]
+            elif "clips/" in clean_rel:
                 clean_rel = clean_rel.split("clips/", 1)[1]
 
-            target_file = (CLIPS_DIR / clean_rel).resolve()
-            if not str(target_file).startswith(str(CLIPS_DIR.resolve())):
+            target_file = (self.clips_dir / clean_rel).resolve()
+            if not str(target_file).startswith(str(self.clips_dir.resolve())):
                 return False, "Invalid clip path."
 
             if not target_file.exists():
@@ -1488,8 +1754,8 @@ class WatcherManager:
             clips = []
             creator_counts = {name: 0 for name in self.creators}
 
-            for creator_dir in CLIPS_DIR.iterdir():
-                if creator_dir.is_dir() and not creator_dir.name.startswith("."):
+            for creator_dir in self.clips_dir.iterdir():
+                if creator_dir.is_dir() and not creator_dir.name.startswith((".", "_")):
                     c_name = creator_dir.name
                     if c_name not in creator_counts:
                         creator_counts[c_name] = 0
@@ -1500,7 +1766,16 @@ class WatcherManager:
                         rel_path = f"{c_name}/{mp4.name}"
                         srt_rel = f"{c_name}/{srt_file.name}" if srt_file.exists() else None
 
-                        headline = generate_eye_catching_title(c_name, mp4.stem, srt_file)
+                        headline = generate_eye_catching_title(c_name, mp4.stem, srt_file, user_id=self.user_id, allow_ai=False)
+                        if srt_file.exists() and not srt_file.with_suffix(".title").exists():
+                            stem_key = f"{c_name}/{mp4.stem}"
+                            if stem_key not in self._ai_titled_stems:
+                                self._ai_titled_stems.add(stem_key)
+                                threading.Thread(
+                                    target=generate_eye_catching_title,
+                                    args=(c_name, mp4.stem, srt_file, self.user_id, True),
+                                    daemon=True,
+                                ).start()
                         hash_val = sum(ord(ch) for ch in mp4.name)
                         score = 80 + (hash_val % 15)
                         dur_sec = 15 + (hash_val % 25)
@@ -1508,11 +1783,11 @@ class WatcherManager:
                         clips.append({
                             "name": mp4.name,
                             "streamer": c_name,
-                            "url": f"/clips/{rel_path}",
+                            "url": f"/clips/user_{self.user_id}/{rel_path}",
                             "size_mb": round(mp4.stat().st_size / (1024 * 1024), 2),
                             "created_at": datetime.datetime.fromtimestamp(mp4.stat().st_mtime).strftime("%H:%M:%S"),
                             "has_srt": srt_file.exists(),
-                            "srt_url": f"/clips/{srt_rel}" if srt_rel else None,
+                            "srt_url": f"/clips/user_{self.user_id}/{srt_rel}" if srt_rel else None,
                             "headline": headline,
                             "score": score,
                             "duration_str": f"0:{dur_sec:02d}",
@@ -1551,12 +1826,12 @@ class WatcherManager:
                 c_platform = c_info.get("platform", "twitch")
 
                 title, category = get_stream_reference_info(creator_name, c_platform)
-                dur_str = get_session_duration(creator_name)
-                thumb = get_session_thumbnail(creator_name)
+                dur_str = get_session_duration(creator_name, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
+                thumb = get_session_thumbnail(creator_name, user_id=self.user_id, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
                 is_live = self.is_creator_live(creator_name, c_platform)
 
-                rec_files = sorted(list(REC_DIR.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
-                rec_url = f"/rec/{rec_files[0].name}" if (rec_files and rec_files[0].stat().st_size > 100000) else (c_clips[0]["url"] if c_clips else "")
+                rec_files = sorted(list(self.rec_dir.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
+                rec_url = f"/rec/user_{self.user_id}/{rec_files[0].name}" if (rec_files and rec_files[0].stat().st_size > 100000) else (c_clips[0]["url"] if c_clips else "")
 
                 sessions.append({
                     "streamer": creator_name,
@@ -1601,23 +1876,23 @@ class WatcherManager:
                 "min_messages": min_messages,
                 "quality": quality,
                 "whisper_model": whisper_model,
-                "ai_provider": load_settings().get("provider", "ollama"),
+                "ai_provider": load_settings(self.user_id).get("provider", "builtin"),
                 "ai_active_label": (
-                    f"Gemini ({(load_settings().get('gemini_model') or '1.5-flash').replace('gemini-', '')})"
-                    if (load_settings().get("provider") == "gemini" and load_settings().get("gemini_api_key"))
+                    f"Gemini ({(load_settings(self.user_id).get('gemini_model') or '1.5-flash').replace('gemini-', '')})"
+                    if (load_settings(self.user_id).get("provider") == "gemini" and load_settings(self.user_id).get("gemini_api_key"))
                     else (
-                        f"Local ({load_settings().get('local_model', 'gemma2:9b')})"
-                        if load_settings().get("provider") == "ollama"
+                        f"Local ({load_settings(self.user_id).get('local_model', 'gemma2:9b')})"
+                        if load_settings(self.user_id).get("provider") == "ollama"
                         else (
-                            f"AI ({load_settings().get('model', 'OpenAI')})"
-                            if load_settings().get("provider") == "openai_compat"
-                            else ("Built-in Heuristics" if load_settings().get("provider") == "builtin" else "Configure AI")
+                            f"AI ({load_settings(self.user_id).get('model', 'OpenAI')})"
+                            if load_settings(self.user_id).get("provider") == "openai_compat"
+                            else ("Built-in Heuristics" if load_settings(self.user_id).get("provider") == "builtin" else "Configure AI")
                         )
                     )
                 ),
-                "gemini_configured": bool(load_settings().get("gemini_api_key")),
-                "gemini_model": load_settings().get("gemini_model", "gemini-1.5-flash"),
-                "local_model": load_settings().get("local_model", "gemma2:9b"),
+                "gemini_configured": bool(load_settings(self.user_id).get("gemini_api_key")),
+                "gemini_model": load_settings(self.user_id).get("gemini_model", "gemini-1.5-flash"),
+                "local_model": load_settings(self.user_id).get("local_model", "gemma2:9b"),
                 "elapsed_seconds": int(elapsed),
                 "bucket_history": full_buckets,
                 "current_live_count": current_live_count,
@@ -1632,7 +1907,114 @@ class WatcherManager:
             }
 
 
-manager = WatcherManager()
+_MANAGERS_LOCK = threading.RLock()
+_USER_MANAGERS: dict[int, WatcherManager] = {}
+
+
+def get_user_manager(user_id: int) -> WatcherManager:
+    with _MANAGERS_LOCK:
+        if user_id not in _USER_MANAGERS:
+            _USER_MANAGERS[user_id] = WatcherManager(user_id)
+        return _USER_MANAGERS[user_id]
+
+
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/auth/register")
+def api_auth_register(req: AuthRequest, request: Request, response: Response):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(f"auth:{client_ip}", max_calls=15, window_sec=60)
+    username = req.username.strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{3,32}", username):
+        raise HTTPException(
+            status_code=400,
+            detail="Username must be 3-32 characters using only letters, numbers, '.', '_' or '-'.",
+        )
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long.")
+
+    pwd_hash, pwd_salt = _hash_password(req.password)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    try:
+        with get_db() as conn:
+            cur = conn.execute(
+                "INSERT INTO users (username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?)",
+                (username, pwd_hash, pwd_salt, now_iso),
+            )
+            user_id = int(cur.lastrowid)
+            token = secrets.token_urlsafe(32)
+            now = time.time()
+            conn.execute(
+                "INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                (token, user_id, now, now + SESSION_TTL_SECONDS),
+            )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="That username is already taken.")
+
+    get_user_manager(user_id)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+    )
+    return {"status": "ok", "user": {"id": user_id, "username": username}, "token": token}
+
+
+@app.post("/api/auth/login")
+def api_auth_login(req: AuthRequest, request: Request, response: Response):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(f"auth:{client_ip}", max_calls=15, window_sec=60)
+    username = req.username.strip()
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, username, password_hash, password_salt FROM users WHERE LOWER(username) = LOWER(?)",
+            (username,),
+        ).fetchone()
+        if not row or not _verify_password(req.password, row["password_hash"], row["password_salt"]):
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
+
+        user_id = int(row["id"])
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        conn.execute(
+            "INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token, user_id, now, now + SESSION_TTL_SECONDS),
+        )
+
+    get_user_manager(user_id)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+    )
+    return {"status": "ok", "user": {"id": user_id, "username": str(row["username"])}, "token": token}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(request: Request, response: Response):
+    token = _extract_session_token(request)
+    if token:
+        with get_db() as conn:
+            conn.execute("DELETE FROM auth_sessions WHERE token = ?", (token,))
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"status": "ok", "message": "Signed out."}
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request):
+    user = get_optional_user(request)
+    if not user:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": user}
 
 
 class StartRequest(BaseModel):
@@ -1653,7 +2035,9 @@ class AddCreatorRequest(BaseModel):
 
 
 @app.post("/api/start")
-def api_start(req: StartRequest):
+def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
     success, msg = manager.start(
         target=req.target,
         min_messages=req.min_messages,
@@ -1666,7 +2050,8 @@ def api_start(req: StartRequest):
 
 
 @app.post("/api/stop")
-async def api_stop(request: Request):
+async def api_stop(request: Request, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     target = None
     try:
         body = await request.json()
@@ -1680,7 +2065,9 @@ async def api_stop(request: Request):
 
 
 @app.post("/api/clip-now")
-async def api_clip_now(request: Request):
+async def api_clip_now(request: Request, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
     target = None
     try:
         body = await request.json()
@@ -1694,7 +2081,9 @@ async def api_clip_now(request: Request):
 
 
 @app.post("/api/custom-record/start")
-async def api_custom_record_start(request: Request):
+async def api_custom_record_start(request: Request, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
     target = None
     try:
         body = await request.json()
@@ -1708,7 +2097,8 @@ async def api_custom_record_start(request: Request):
 
 
 @app.post("/api/custom-record/stop")
-async def api_custom_record_stop(request: Request):
+async def api_custom_record_stop(request: Request, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     target = None
     try:
         body = await request.json()
@@ -1726,10 +2116,30 @@ async def api_upload_video(
     file: UploadFile = File(...),
     creator: str = Form("uploads"),
     whisper_model: str = Form("tiny"),
+    user: dict = Depends(get_current_user),
 ):
+    _check_rate_limit(f"upload:{user['id']}", max_calls=6, window_sec=60)
+    manager = get_user_manager(user["id"])
     try:
-        clean_creator = creator.strip() or "uploads"
-        target_dir = CLIPS_DIR / clean_creator
+        try:
+            clean_creator = _sanitize_creator_name(creator or "uploads")
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+
+        raw_filename = file.filename or "upload.mp4"
+        ext = Path(raw_filename).suffix.lower()
+        if ext not in ALLOWED_VIDEO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file type '{ext}'. Allowed video types: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}.",
+            )
+        content_type = (file.content_type or "").lower()
+        if content_type and not (content_type.startswith("video/") or content_type == "application/octet-stream"):
+            raise HTTPException(status_code=400, detail="Uploaded file must be a video.")
+
+        target_dir = (manager.clips_dir / clean_creator).resolve()
+        if not str(target_dir).startswith(str(manager.clips_dir.resolve())):
+            raise HTTPException(status_code=400, detail="Invalid creator folder path.")
         target_dir.mkdir(parents=True, exist_ok=True)
 
         # Ensure creator exists in manager
@@ -1737,12 +2147,24 @@ async def api_upload_video(
             manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
 
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", file.filename)
-        temp_input = REC_DIR / f"upload_{timestamp}_{safe_filename}"
+        safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", raw_filename)
+        temp_input = manager.rec_dir / f"upload_{timestamp}_{safe_filename}"
 
-        content = await file.read()
-        with open(temp_input, "wb") as f:
-            f.write(content)
+        total_bytes = 0
+        try:
+            with open(temp_input, "wb") as f:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
+                    f.write(chunk)
+        except HTTPException:
+            if temp_input.exists():
+                temp_input.unlink(missing_ok=True)
+            raise
 
         base_stem = safe_filename.rsplit(".", 1)[0]
         out_clip_name = f"{base_stem}_{timestamp}_9_16_blur.mp4"
@@ -1750,60 +2172,69 @@ async def api_upload_video(
         out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
         def process_upload():
-            manager.add_log(f"[Upload] Processing video '{file.filename}' into 9:16 vertical short...")
-            filter_complex = (
-                "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
-                "crop=270:480,"
-                "boxblur=8:2,"
-                "scale=1080:1920[bg];"
-                "[0:v]scale=1080:-2[fg];"
-                "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
-            )
-            cmd = [
-                "ffmpeg", "-y", "-i", str(temp_input),
-                "-filter_complex", filter_complex,
-                "-map", "[v]", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-                "-c:a", "aac", "-b:a", "128k",
-                "-movflags", "+faststart",
-                str(out_clip_path),
-            ]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if res.returncode == 0:
-                manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
-                try:
-                    import whisper
-                    from whisper.utils import get_writer
-                    manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
-                    model = whisper.load_model(whisper_model)
-                    transcription = model.transcribe(str(out_clip_path))
-                    writer = get_writer("srt", str(out_srt_path.parent))
-                    writer(transcription, out_clip_path.stem)
-                    manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
-                except Exception as e:
-                    manager.add_log(f"Whisper transcription error: {e}")
-            else:
-                manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
+            try:
+                manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short...")
+                filter_complex = (
+                    "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
+                    "crop=270:480,"
+                    "boxblur=8:2,"
+                    "scale=1080:1920[bg];"
+                    "[0:v]scale=1080:-2[fg];"
+                    "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
+                )
+                cmd = [
+                    "ffmpeg", "-y", "-i", str(temp_input),
+                    "-filter_complex", filter_complex,
+                    "-map", "[v]", "-map", "0:a?",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-c:a", "aac", "-b:a", "128k",
+                    "-movflags", "+faststart",
+                    str(out_clip_path),
+                ]
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if res.returncode == 0:
+                    manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
+                    try:
+                        import whisper
+                        from whisper.utils import get_writer
+                        manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
+                        model = whisper.load_model(whisper_model)
+                        transcription = model.transcribe(str(out_clip_path))
+                        writer = get_writer("srt", str(out_srt_path.parent))
+                        writer(transcription, out_clip_path.stem)
+                        manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
+                        generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
+                    except Exception as e:
+                        manager.add_log(f"Whisper transcription error: {e}")
+                else:
+                    manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
+            finally:
+                if temp_input.exists():
+                    temp_input.unlink(missing_ok=True)
 
         threading.Thread(target=process_upload, daemon=True).start()
-        manager.add_log(f"[Upload] Received video: {file.filename}. Converting to 9:16 vertical...")
+        manager.add_log(f"[Upload] Received video: {safe_filename}. Converting to 9:16 vertical...")
         return {
             "status": "ok",
-            "message": f"Processing '{file.filename}' into 9:16 blurred short...",
+            "message": f"Processing '{safe_filename}' into 9:16 blurred short...",
             "creator": clean_creator,
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/creators/select")
-def api_select_creator(req: SelectCreatorRequest):
+def api_select_creator(req: SelectCreatorRequest, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     success, msg = manager.set_active_creator(req.name)
     return {"status": "ok" if success else "error", "message": msg}
 
 
 @app.post("/api/creators")
-def api_add_creator(req: AddCreatorRequest):
+def api_add_creator(req: AddCreatorRequest, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     success, msg = manager.add_creator(
         name=req.name,
         handle=req.handle,
@@ -1815,7 +2246,8 @@ def api_add_creator(req: AddCreatorRequest):
 
 
 @app.delete("/api/creators/{name}")
-def api_remove_creator(name: str):
+def api_remove_creator(name: str, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     success, msg = manager.remove_creator(name)
     if not success:
         raise HTTPException(status_code=404, detail=msg)
@@ -1823,7 +2255,8 @@ def api_remove_creator(name: str):
 
 
 @app.post("/api/creators/remove")
-def api_remove_creator_post(req: dict):
+def api_remove_creator_post(req: dict, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     name = req.get("name", "")
     success, msg = manager.remove_creator(name)
     if not success:
@@ -1832,7 +2265,8 @@ def api_remove_creator_post(req: dict):
 
 
 @app.delete("/api/videos/session/{streamer_name}")
-def api_delete_session_videos(streamer_name: str):
+def api_delete_session_videos(streamer_name: str, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     success, msg = manager.delete_session_videos(streamer_name)
     if not success:
         raise HTTPException(status_code=400, detail=msg)
@@ -1845,12 +2279,16 @@ class UpdateTitleRequest(BaseModel):
 
 
 @app.post("/api/clips/title")
-def api_update_clip_title(req: UpdateTitleRequest):
+def api_update_clip_title(req: UpdateTitleRequest, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     clean_url = req.clip_url.lstrip("/")
-    if clean_url.startswith("clips/"):
+    user_prefix = f"clips/user_{user['id']}/"
+    if clean_url.startswith(user_prefix):
+        clean_url = clean_url[len(user_prefix):]
+    elif clean_url.startswith("clips/"):
         clean_url = clean_url[6:]
-    mp4_path = CLIPS_DIR / clean_url
-    if not mp4_path.exists():
+    mp4_path = (manager.clips_dir / clean_url).resolve()
+    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
         raise HTTPException(status_code=404, detail="Clip not found")
     title_path = mp4_path.with_suffix(".title")
     title_path.write_text(req.title.strip().upper(), encoding="utf-8")
@@ -1858,7 +2296,8 @@ def api_update_clip_title(req: UpdateTitleRequest):
 
 
 @app.post("/api/videos/delete-session")
-def api_delete_session_videos_post(req: dict):
+def api_delete_session_videos_post(req: dict, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     streamer_name = req.get("streamer", req.get("name", ""))
     success, msg = manager.delete_session_videos(streamer_name)
     if not success:
@@ -1867,7 +2306,8 @@ def api_delete_session_videos_post(req: dict):
 
 
 @app.delete("/api/clips/{clip_rel_path:path}")
-def api_delete_clip(clip_rel_path: str):
+def api_delete_clip(clip_rel_path: str, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     success, msg = manager.delete_clip(clip_rel_path)
     if not success:
         raise HTTPException(status_code=400, detail=msg)
@@ -1875,7 +2315,8 @@ def api_delete_clip(clip_rel_path: str):
 
 
 @app.post("/api/clips/delete")
-def api_delete_clip_post(req: dict):
+def api_delete_clip_post(req: dict, user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     clip_path = req.get("clip_path", req.get("path", req.get("url", "")))
     success, msg = manager.delete_clip(clip_path)
     if not success:
@@ -1884,19 +2325,21 @@ def api_delete_clip_post(req: dict):
 
 
 @app.get("/api/status")
-def api_status():
+def api_status(user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     return manager.get_status()
 
 
 @app.post("/api/open-folder")
 @app.get("/api/open-folder")
-def api_open_folder():
+def api_open_folder(user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
     try:
         if sys.platform == "win32":
-            os.startfile(RECORDINGS_BASE_DIR)
+            os.startfile(manager.clips_dir)
         else:
-            subprocess.Popen(["xdg-open", str(RECORDINGS_BASE_DIR)])
-        return {"status": "ok", "path": str(RECORDINGS_BASE_DIR)}
+            subprocess.Popen(["xdg-open", str(manager.clips_dir)])
+        return {"status": "ok", "path": str(manager.clips_dir)}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -1936,16 +2379,18 @@ class AITestRequest(BaseModel):
 
 
 @app.post("/api/settings/ai/detect")
-def api_detect_ai(req: AIDetectRequest):
+def api_detect_ai(req: AIDetectRequest, user: dict = Depends(get_current_user)):
     detection = parse_and_detect_ai_link(req.api_link)
     return {"status": "ok", "detection": _sanitize_detection(detection)}
 
 
 @app.post("/api/settings/ai/universal")
-def api_save_universal_ai(req: UniversalAISettingsRequest):
+def api_save_universal_ai(req: UniversalAISettingsRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=20, window_sec=60)
     raw_link = (req.api_link or "").strip()
+    _validate_ai_url(raw_link)
     if not raw_link:
-        settings = load_settings()
+        settings = load_settings(user["id"])
         provider = settings.get("provider", "builtin")
         model = (req.model or "").strip()
         updates = {}
@@ -1956,7 +2401,7 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
                 updates["local_model"] = model
             elif provider == "openai_compat":
                 updates["model"] = model
-        saved = save_settings(updates) if updates else settings
+        saved = save_settings(updates, user["id"]) if updates else settings
         return {
             "status": "ok",
             "message": f"Updated {provider} model to {model or 'default'}.",
@@ -2004,7 +2449,7 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
         if model:
             updates["model"] = model
 
-    saved = save_settings(updates)
+    saved = save_settings(updates, user["id"])
     return {
         "status": "ok",
         "message": f"Connected to {detection['type_label']} ({model or 'default'}).",
@@ -2014,8 +2459,8 @@ def api_save_universal_ai(req: UniversalAISettingsRequest):
 
 
 @app.get("/api/settings/ai")
-def api_get_ai_settings():
-    settings = load_settings()
+def api_get_ai_settings(user: dict = Depends(get_current_user)):
+    settings = load_settings(user["id"])
     raw_key = settings.get("gemini_api_key", "").strip()
     raw_api_key = settings.get("api_key", "").strip()
     masked = _mask_secret(raw_key)
@@ -2059,7 +2504,7 @@ def api_get_ai_settings():
 
 
 @app.post("/api/settings/ai")
-def api_save_ai_settings(req: AISettingsRequest):
+def api_save_ai_settings(req: AISettingsRequest, user: dict = Depends(get_current_user)):
     updates = {}
     if req.provider:
         updates["provider"] = req.provider
@@ -2080,7 +2525,7 @@ def api_save_ai_settings(req: AISettingsRequest):
     if req.model:
         updates["model"] = req.model.strip()
 
-    saved = save_settings(updates)
+    saved = save_settings(updates, user["id"])
     return {
         "status": "ok",
         "message": f"AI Settings saved (Provider: {saved.get('provider')}).",
@@ -2089,9 +2534,16 @@ def api_save_ai_settings(req: AISettingsRequest):
 
 
 @app.post("/api/settings/ai/test")
-def api_test_ai(req: AITestRequest):
+def api_test_ai(req: AITestRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=20, window_sec=60)
+    if req.api_link:
+        _validate_ai_url(req.api_link)
+    if req.local_host:
+        _validate_ai_url(req.local_host)
+    if req.api_endpoint:
+        _validate_ai_url(req.api_endpoint)
     provider = req.provider
-    settings = load_settings()
+    settings = load_settings(user["id"])
     if req.api_link:
         det = parse_and_detect_ai_link(req.api_link)
         provider = det["provider"]
@@ -2154,7 +2606,8 @@ def api_test_ai(req: AITestRequest):
 
 
 @app.get("/api/settings/ollama/models")
-def api_get_ollama_models(host: Optional[str] = "http://127.0.0.1:11434"):
+def api_get_ollama_models(host: Optional[str] = "http://127.0.0.1:11434", user: dict = Depends(get_current_user)):
+    _validate_ai_url(host or "")
     models = get_ollama_models(host)
     return {"status": "ok", "models": models, "available": len(models) > 0}
 
@@ -2171,15 +2624,10 @@ class GeminiTestRequest(BaseModel):
 
 
 @app.get("/api/settings/gemini")
-def api_get_gemini_settings():
-    settings = load_settings()
+def api_get_gemini_settings(user: dict = Depends(get_current_user)):
+    settings = load_settings(user["id"])
     raw_key = settings.get("gemini_api_key", "").strip()
-    masked = ""
-    if raw_key:
-        if len(raw_key) > 8:
-            masked = raw_key[:4] + "••••••••" + raw_key[-4:]
-        else:
-            masked = "••••••••"
+    masked = _mask_secret(raw_key)
     return {
         "has_key": bool(raw_key),
         "masked_key": masked,
@@ -2189,7 +2637,7 @@ def api_get_gemini_settings():
 
 
 @app.post("/api/settings/gemini")
-def api_save_gemini_settings(req: GeminiSettingsRequest):
+def api_save_gemini_settings(req: GeminiSettingsRequest, user: dict = Depends(get_current_user)):
     key = req.api_key.strip()
     model = (req.model or "gemini-1.5-flash").strip()
     if not key:
@@ -2198,8 +2646,8 @@ def api_save_gemini_settings(req: GeminiSettingsRequest):
         ok, msg = test_gemini_key(key, model)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
-    save_settings({"gemini_api_key": key, "gemini_model": model})
-    masked = key[:4] + "••••••••" + key[-4:] if len(key) > 8 else "••••••••"
+    save_settings({"gemini_api_key": key, "gemini_model": model}, user["id"])
+    masked = _mask_secret(key)
     return {
         "status": "ok",
         "message": f"Gemini API key saved successfully ({model}).",
@@ -2210,10 +2658,10 @@ def api_save_gemini_settings(req: GeminiSettingsRequest):
 
 
 @app.post("/api/settings/gemini/test")
-def api_test_gemini(req: GeminiTestRequest):
+def api_test_gemini(req: GeminiTestRequest, user: dict = Depends(get_current_user)):
     key = (req.api_key or "").strip()
     if not key:
-        settings = load_settings()
+        settings = load_settings(user["id"])
         key = settings.get("gemini_api_key", "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="No Gemini API key provided or saved.")
@@ -2225,8 +2673,8 @@ def api_test_gemini(req: GeminiTestRequest):
 
 
 @app.delete("/api/settings/gemini")
-def api_delete_gemini_settings():
-    save_settings({"gemini_api_key": ""})
+def api_delete_gemini_settings(user: dict = Depends(get_current_user)):
+    save_settings({"gemini_api_key": ""}, user["id"])
     return {"status": "ok", "message": "Gemini API key removed."}
 
 
@@ -2375,6 +2823,15 @@ def index_page():
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap">
+          <!-- Account Badge & Logout -->
+          <div id="user-account-pill" class="hidden flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] border border-white/10 text-neutral-300">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span id="current-username-label" class="font-semibold text-white"></span>
+            <button onclick="logoutUser()" class="ml-1 text-[11px] text-neutral-400 hover:text-rose-400 cursor-pointer transition border-l border-white/10 pl-2">
+              Sign out
+            </button>
+          </div>
+
           <!-- Gemini AI Key Button -->
           <button onclick="openGeminiModal()" id="btn-top-gemini"
             title="Configure Gemini API Key for viral title generation"
@@ -3425,8 +3882,13 @@ def index_page():
     }
 
     async function pollStatus() {
+      if (!isAuthenticated) return;
       try {
         const res = await fetch('/api/status');
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json();
         updateUI(data);
@@ -3998,7 +4460,12 @@ def index_page():
 
     function escapeHtml(str) {
       if (!str) return '';
-      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
 
@@ -4623,14 +5090,173 @@ def index_page():
       }
     }
 
+    // ==========================================================
+    // Account Authentication (Sign In / Create Account)
+    // ==========================================================
+    let isAuthenticated = false;
+    let authMode = 'login';
+    let statusPollHandle = null;
+
+    function switchAuthTab(mode) {
+      authMode = mode;
+      const loginTab = document.getElementById('tab-auth-login');
+      const regTab = document.getElementById('tab-auth-register');
+      const submitBtn = document.getElementById('btn-auth-submit');
+      const errBox = document.getElementById('auth-error-box');
+      if (errBox) errBox.classList.add('hidden');
+      if (mode === 'login') {
+        if (loginTab) loginTab.className = "flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer";
+        if (regTab) regTab.className = "flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer";
+        if (submitBtn) submitBtn.textContent = "Sign In";
+      } else {
+        if (regTab) regTab.className = "flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer";
+        if (loginTab) loginTab.className = "flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer";
+        if (submitBtn) submitBtn.textContent = "Create Account";
+      }
+    }
+
+    function handleUnauthorized() {
+      isAuthenticated = false;
+      if (statusPollHandle) {
+        clearInterval(statusPollHandle);
+        statusPollHandle = null;
+      }
+      const gate = document.getElementById('auth-gate');
+      if (gate) gate.classList.remove('hidden');
+      const pill = document.getElementById('user-account-pill');
+      if (pill) pill.classList.add('hidden');
+    }
+
+    function onAuthenticated(user) {
+      isAuthenticated = true;
+      const gate = document.getElementById('auth-gate');
+      if (gate) gate.classList.add('hidden');
+      const pill = document.getElementById('user-account-pill');
+      const nameEl = document.getElementById('current-username-label');
+      if (pill) pill.classList.remove('hidden');
+      if (nameEl) nameEl.textContent = user.username;
+      loadAISettings();
+      pollStatus();
+      if (!statusPollHandle) {
+        statusPollHandle = setInterval(pollStatus, 1500);
+      }
+    }
+
+    async function submitAuthForm(e) {
+      if (e) e.preventDefault();
+      const username = (document.getElementById('auth-input-username').value || '').trim();
+      const password = document.getElementById('auth-input-password').value || '';
+      const errBox = document.getElementById('auth-error-box');
+      const btn = document.getElementById('btn-auth-submit');
+
+      if (!username || !password) {
+        errBox.textContent = "Please enter both a username and password.";
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      errBox.classList.add('hidden');
+      try {
+        const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (res.ok && data.user) {
+          document.getElementById('auth-input-password').value = '';
+          onAuthenticated(data.user);
+        } else {
+          errBox.textContent = data.detail || "Authentication failed.";
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        errBox.textContent = "Network error: " + err;
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function logoutUser() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+      } catch (err) {
+        console.error("Logout error:", err);
+      }
+      handleUnauthorized();
+    }
+
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/auth/me');
+        if (!res.ok) {
+          handleUnauthorized();
+          return;
+        }
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          onAuthenticated(data.user);
+        } else {
+          handleUnauthorized();
+        }
+      } catch (err) {
+        handleUnauthorized();
+      }
+    }
+
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
-      loadAISettings();
-      pollStatus();
-      setInterval(pollStatus, 1500);
+      checkAuth();
     });
   </script>
+
+  <!-- AUTHENTICATION GATE OVERLAY -->
+  <div id="auth-gate" class="hidden fixed inset-0 z-[100] bg-[#070709]/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-[#101014] border border-white/15 rounded-3xl p-7 w-full max-w-md shadow-2xl space-y-5">
+      <div class="text-center space-y-1.5">
+        <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/10 border border-white/15 text-white font-black text-lg mb-1">
+          CM
+        </div>
+        <h2 class="text-lg font-extrabold text-white tracking-tight">Clip Max Studio</h2>
+        <p class="text-xs text-neutral-400">Sign in to access your private clips, creators, and AI settings</p>
+      </div>
+
+      <div class="flex items-center gap-1.5 p-1 bg-black/60 rounded-xl border border-white/10">
+        <button type="button" id="tab-auth-login" onclick="switchAuthTab('login')"
+          class="flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer">
+          Sign In
+        </button>
+        <button type="button" id="tab-auth-register" onclick="switchAuthTab('register')"
+          class="flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer">
+          Create Account
+        </button>
+      </div>
+
+      <form onsubmit="submitAuthForm(event)" class="space-y-3.5 text-xs">
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1">Username</label>
+          <input id="auth-input-username" type="text" autocomplete="username" placeholder="3-32 chars (letters, numbers, _ . -)"
+            class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40" />
+        </div>
+        <div>
+          <label class="block font-medium text-neutral-300 mb-1">Password</label>
+          <input id="auth-input-password" type="password" autocomplete="current-password" placeholder="At least 6 characters"
+            class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40" />
+        </div>
+
+        <div id="auth-error-box" class="hidden p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-mono"></div>
+
+        <button type="submit" id="btn-auth-submit"
+          class="w-full bg-white hover:bg-neutral-200 text-black font-bold py-2.5 rounded-xl text-xs transition cursor-pointer shadow-lg">
+          Sign In
+        </button>
+      </form>
+    </div>
+  </div>
 </body>
 </html>
 """

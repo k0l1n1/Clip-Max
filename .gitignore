@@ -25,3 +25,5 @@ Thumbs.db
 # Local secrets & workspace config
 settings.json
 creators.json
+clipmax.db
+clipmax.db-*
