@@ -255,7 +255,12 @@ def run_tests():
     print(f"26b. DELETE /api/trash: code={code}, res={res.get('message')}")
     assert code == 200
 
-    print("=== ALL 26 API TESTS PASSED SUCCESSFULLY! ===")
+    # 27. Test Burn Captions MP4 endpoint (path safety & 404 on missing clip)
+    code, _ = req("/api/clips/burn", method="POST", data={"clip_url": "../../secret.mp4"})
+    print(f"27. POST /api/clips/burn path safety: code={code}")
+    assert code == 404
+
+    print("=== ALL 27 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()

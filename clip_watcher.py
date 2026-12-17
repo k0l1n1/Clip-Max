@@ -535,6 +535,82 @@ class ClipProcessor:
         self.running = False
 
 
+def _escape_drawtext(text: str) -> str:
+    return (
+        (text or "")
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+    )
+
+
+def burn_clip_overlays(
+    mp4_path: Path,
+    output_path: Path,
+    srt_path: Path | None = None,
+    headline: str = "",
+) -> tuple[bool, str]:
+    """
+    Burns the viral headline banner and/or .srt subtitles directly into a 9:16 MP4 export
+    so the downloaded clip is ready for TikTok, YouTube Shorts, and Reels.
+    """
+    if not mp4_path.exists():
+        return False, "Source clip file not found."
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    font_opt = ""
+    fonts_dir_opt = ""
+    for candidate in (
+        Path("C:/Windows/Fonts/arialbd.ttf"),
+        Path("C:/Windows/Fonts/arial.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ):
+        if candidate.exists():
+            escaped_font = str(candidate).replace("\\", "/").replace(":", "\\:")
+            escaped_dir = str(candidate.parent).replace("\\", "/").replace(":", "\\:")
+            font_opt = f"fontfile='{escaped_font}':"
+            fonts_dir_opt = f":fontsdir='{escaped_dir}'"
+            break
+
+    vf_parts = []
+    clean_headline = (headline or "").strip()[:70]
+    if clean_headline:
+        safe_text = _escape_drawtext(clean_headline)
+        vf_parts.append(
+            f"drawtext={font_opt}text='{safe_text}':fontcolor=black:fontsize=36:"
+            f"box=1:boxcolor=white@0.95:boxborderw=18:x=(w-text_w)/2:y=h*0.10"
+        )
+
+    use_srt = bool(srt_path and srt_path.exists() and srt_path.stat().st_size > 0)
+    run_cwd = str(srt_path.parent) if use_srt else str(mp4_path.parent)
+    if use_srt:
+        vf_parts.append(
+            f"subtitles={srt_path.name}{fonts_dir_opt}:force_style='"
+            "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
+            "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
+        )
+
+    if not vf_parts:
+        shutil.copy2(str(mp4_path), str(output_path))
+        return True, "Exported clip."
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(mp4_path.resolve()),
+        "-vf", ",".join(vf_parts),
+        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+        "-c:a", "copy",
+        "-movflags", "+faststart",
+        str(output_path.resolve()),
+    ]
+    res = subprocess.run(cmd, cwd=run_cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0 or not output_path.exists():
+        return False, f"FFmpeg burn error: {res.stderr[-300:]}"
+    return True, "Exported clip with burned-in captions & headline."
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="clip-watcher: Record live stream (Twitch or YouTube), detect chat spikes, crop 9:16 vertical clips, and generate Whisper subtitles."

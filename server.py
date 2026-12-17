@@ -46,6 +46,7 @@ from clip_watcher import (
     StreamRecorder,
     TwitchIRCListener,
     YouTubeChatListener,
+    burn_clip_overlays,
     extract_youtube_video_id,
     resolve_stream_target,
 )
@@ -2370,6 +2371,46 @@ def api_update_clip_title(req: UpdateTitleRequest, user: dict = Depends(get_curr
     return {"status": "ok", "title": req.title.strip().upper()}
 
 
+class BurnClipRequest(BaseModel):
+    clip_url: str
+    include_headline: bool = True
+    include_subtitles: bool = True
+
+
+@app.post("/api/clips/burn")
+def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
+    clean_url = req.clip_url.lstrip("/")
+    user_prefix = f"clips/user_{user['id']}/"
+    if clean_url.startswith(user_prefix):
+        clean_url = clean_url[len(user_prefix):]
+    elif clean_url.startswith("clips/"):
+        clean_url = clean_url[6:]
+    mp4_path = (manager.clips_dir / clean_url).resolve()
+    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    creator_name = mp4_path.parent.name
+    srt_file = mp4_path.with_suffix(".srt") if req.include_subtitles else None
+    headline = generate_eye_catching_title(creator_name, mp4_path.stem, mp4_path.with_suffix(".srt"), user_id=user["id"], allow_ai=False) if req.include_headline else ""
+    exports_dir = manager.clips_dir / "_exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    out_name = f"{mp4_path.stem}_captioned.mp4"
+    out_path = exports_dir / out_name
+
+    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline)
+    if not ok:
+        raise HTTPException(status_code=500, detail=msg)
+
+    return {
+        "status": "ok",
+        "message": msg,
+        "download_url": f"/clips/user_{user['id']}/_exports/{out_name}",
+        "filename": out_name,
+    }
+
+
 @app.post("/api/videos/delete-session")
 def api_delete_session_videos_post(req: dict, user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
@@ -3472,8 +3513,11 @@ def index_page():
         <a id="btn-modal-dl-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
           Download MP4
         </a>
-        <a id="btn-modal-dl-srt" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
-          Download SRT
+        <button id="btn-modal-burn-export" onclick="exportCaptionedModalClip()" class="flex-1 bg-white hover:bg-neutral-200 text-black text-xs py-1.5 rounded-lg text-center font-bold transition cursor-pointer">
+          Burn Captions MP4
+        </button>
+        <a id="btn-modal-dl-srt" href="#" download class="px-3 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+          SRT
         </a>
         <button onclick="deleteModalClip()" title="Delete this video" class="p-2 bg-neutral-800 hover:bg-red-600/80 border border-neutral-700 text-white text-xs rounded-lg transition cursor-pointer">
           <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
@@ -4804,6 +4848,45 @@ def index_page():
       const player = document.getElementById('modal-video-player');
       if (player) player.pause();
       modal.classList.add('hidden');
+    }
+
+    async function exportCaptionedModalClip() {
+      if (!currentModalVideoUrl) return;
+      const btn = document.getElementById('btn-modal-burn-export');
+      const origText = btn ? btn.textContent : 'Burn Captions MP4';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Rendering...';
+      }
+      try {
+        const res = await fetch('/api/clips/burn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clip_url: currentModalVideoUrl,
+            include_headline: true,
+            include_subtitles: true
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.download_url) {
+          const a = document.createElement('a');
+          a.href = data.download_url;
+          a.download = data.filename || 'clip_captioned.mp4';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else {
+          alert(data.detail || 'Could not burn captions into clip.');
+        }
+      } catch (err) {
+        alert('Export error: ' + err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
     }
 
     async function deleteModalClip() {
