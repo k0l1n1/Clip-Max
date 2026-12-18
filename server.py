@@ -1403,6 +1403,7 @@ class WatcherManager:
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
         self.live_status = {}
+        self.last_active_at = time.time()
         self._ai_titled_stems = set()
         self.creators = self._load_creators()
         self.sessions = {}
@@ -1424,9 +1425,6 @@ class WatcherManager:
         )
         self.velocity_thread.start()
 
-        # Background thread for live status checking (every 15s)
-        threading.Thread(target=self._live_checker_loop, daemon=True, name="LiveCheckerThread").start()
-
     def _chat_velocity_loop(self):
         while self.velocity_thread_running:
             time.sleep(1.0)
@@ -1440,51 +1438,17 @@ class WatcherManager:
                 except Exception as e:
                     print(f"[Velocity Loop Error] {session.name}: {e}")
 
-    def _live_checker_loop(self):
-        """Continuously checks live status of creators in the background using ThreadPool."""
-        import concurrent.futures
-
-        def check_single_creator(item):
-            c_name, info = item
-            # If session is actively recording, creator is live
-            s = self.sessions.get(c_name.lower())
-            if s and s.is_running and s.recorder and s.recorder.is_alive():
-                return c_name.lower(), True
-
-            plat = (info.get("platform") or "twitch").lower()
-            if plat == "twitch" or ("youtube" not in c_name.lower() and "mrbeast" not in c_name.lower()):
-                try:
-                    url = f"https://decapi.me/twitch/uptime/{c_name}"
-                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                    res = urllib.request.urlopen(req, timeout=3.0).read().decode().strip().lower()
-                    if "offline" not in res and "not found" not in res and len(res) > 3:
-                        return c_name.lower(), True
-                except Exception:
-                    pass
-            return c_name.lower(), False
-
-        while True:
-            try:
-                with self.lock:
-                    creators_copy = list(self.creators.items())
-
-                if creators_copy:
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(creators_copy))) as executor:
-                        results = dict(executor.map(check_single_creator, creators_copy))
-                    with self.lock:
-                        self.live_status.update(results)
-                    print(f"[LiveChecker] Updated live status: {results}")
-            except Exception as e:
-                print(f"[LiveChecker Error] {e}")
-            time.sleep(15)
-
     def is_creator_live(self, c_name: str, platform: str = "twitch") -> bool:
         """Returns whether creator is currently broadcasting live."""
+        key = c_name.lower()
         with self.lock:
-            s = self.sessions.get(c_name.lower())
+            s = self.sessions.get(key)
             if s and s.is_running and s.recorder and s.recorder.is_alive():
                 return True
-        return self.live_status.get(c_name.lower(), False)
+        with _SHARED_LIVE_LOCK:
+            if key in _SHARED_LIVE_STATUS:
+                return _SHARED_LIVE_STATUS[key]
+        return self.live_status.get(key, False)
 
     def _load_creators(self) -> dict:
         """Loads this user's creators from the SQLite database (seeding defaults on first sign-up)."""
@@ -1792,6 +1756,9 @@ class WatcherManager:
             return session.stop_custom_record()
 
     def get_status(self):
+        now = time.time()
+        self.last_active_at = now
+        _touch_ui_activity(now)
         with self.lock:
             active_session = self.get_session(self.active_creator) if self.active_creator else None
             recording_sessions = [s for s in self.sessions.values() if s.is_running and s.recorder and s.recorder.is_alive()]
@@ -1989,9 +1956,102 @@ class WatcherManager:
 
 _MANAGERS_LOCK = threading.RLock()
 _USER_MANAGERS: dict[int, WatcherManager] = {}
+_SHARED_LIVE_LOCK = threading.Lock()
+_SHARED_LIVE_STATUS: dict[str, bool] = {}
+_LAST_UI_ACTIVITY: float = time.time()
+_SHARED_LIVE_THREAD_STARTED = False
+
+
+def _touch_ui_activity(ts: float | None = None):
+    global _LAST_UI_ACTIVITY
+    now = ts if ts is not None else time.time()
+    with _SHARED_LIVE_LOCK:
+        _LAST_UI_ACTIVITY = now
+
+
+def _shared_live_checker_loop():
+    """Single shared background checker that deduplicates Twitch live checks and pauses when idle."""
+    import concurrent.futures
+
+    def check_twitch_creator(c_name: str) -> tuple[str, bool]:
+        key = c_name.lower()
+        try:
+            url = f"https://decapi.me/twitch/uptime/{c_name}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            res = urllib.request.urlopen(req, timeout=3.0).read().decode().strip().lower()
+            if "offline" not in res and "not found" not in res and len(res) > 3:
+                return key, True
+        except Exception:
+            pass
+        return key, False
+
+    while True:
+        try:
+            now = time.time()
+            with _SHARED_LIVE_LOCK:
+                idle_seconds = now - _LAST_UI_ACTIVITY
+
+            with _MANAGERS_LOCK:
+                managers = list(_USER_MANAGERS.values())
+
+            unique_creators: dict[str, str] = {}
+            recording_keys: set[str] = set()
+
+            for mgr in managers:
+                with mgr.lock:
+                    for c_name, info in mgr.creators.items():
+                        key = c_name.lower()
+                        s = mgr.sessions.get(key)
+                        if s and s.is_running and s.recorder and s.recorder.is_alive():
+                            recording_keys.add(key)
+                        plat = (info.get("platform") or "twitch").lower()
+                        if plat == "twitch" or ("youtube" not in key and "mrbeast" not in key):
+                            unique_creators.setdefault(key, c_name)
+                        else:
+                            unique_creators.setdefault(key, "")
+
+            if idle_seconds > 120 and not recording_keys:
+                time.sleep(15)
+                continue
+
+            results: dict[str, bool] = {key: True for key in recording_keys}
+            to_check = [
+                c_name
+                for key, c_name in unique_creators.items()
+                if c_name and key not in recording_keys
+            ]
+
+            if to_check:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(to_check))) as executor:
+                    for key, is_live in executor.map(check_twitch_creator, to_check):
+                        results[key] = is_live
+
+            for key, c_name in unique_creators.items():
+                if not c_name and key not in results:
+                    results[key] = False
+
+            if results:
+                with _SHARED_LIVE_LOCK:
+                    _SHARED_LIVE_STATUS.update(results)
+        except Exception as e:
+            print(f"[SharedLiveChecker Error] {e}")
+        time.sleep(15)
+
+
+def _ensure_shared_live_checker():
+    global _SHARED_LIVE_THREAD_STARTED
+    with _SHARED_LIVE_LOCK:
+        if not _SHARED_LIVE_THREAD_STARTED:
+            _SHARED_LIVE_THREAD_STARTED = True
+            threading.Thread(
+                target=_shared_live_checker_loop,
+                daemon=True,
+                name="SharedLiveCheckerThread",
+            ).start()
 
 
 def get_user_manager(user_id: int) -> WatcherManager:
+    _ensure_shared_live_checker()
     with _MANAGERS_LOCK:
         if user_id not in _USER_MANAGERS:
             _USER_MANAGERS[user_id] = WatcherManager(user_id)
