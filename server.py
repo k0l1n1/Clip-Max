@@ -46,6 +46,7 @@ from clip_watcher import (
     StreamRecorder,
     TwitchIRCListener,
     YouTubeChatListener,
+    build_vertical_filter_complex,
     burn_clip_overlays,
     extract_youtube_video_id,
     resolve_stream_target,
@@ -1133,6 +1134,7 @@ class CreatorSession:
         self.min_messages = 5
         self.quality = "720p60,best"
         self.whisper_model = "tiny"
+        self.layout = "blur"
         self.cooldown = 30
         self.started_at = None
 
@@ -1191,7 +1193,7 @@ class CreatorSession:
             self.is_monitoring_chat = True
             self.manager.add_log(f"[Twitch IRC] Connected to #{channel} chat for {self.name}.")
 
-    def start(self, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny") -> tuple[bool, str]:
+    def start(self, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur") -> tuple[bool, str]:
         if self.is_running and self.recorder and self.recorder.is_alive():
             return True, f"Recording already running for {self.name}"
 
@@ -1199,6 +1201,7 @@ class CreatorSession:
         self.min_messages = min_messages
         self.quality = quality
         self.whisper_model = whisper_model
+        self.layout = (layout or "blur").strip().lower()
 
         target_info = resolve_stream_target(self.handle or self.name)
         self.manager.add_log(f"▶️ Starting stream recording for {self.platform.upper()}: {self.stream_url} ({self.name})...")
@@ -1217,6 +1220,7 @@ class CreatorSession:
             whisper_model=self.whisper_model,
             enable_whisper=True,
             on_log=self.manager.add_log,
+            layout=self.layout,
         )
         self.is_running = True
         self.started_at = time.time()
@@ -1316,14 +1320,7 @@ class CreatorSession:
         if progress_cb:
             progress_cb(45, "Encoding 9:16 vertical clip...")
 
-        filter_complex = (
-            "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
-            "crop=270:480,"
-            "boxblur=8:2,"
-            "scale=1080:1920[bg];"
-            "[0:v]scale=1080:-2[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
-        )
+        filter_complex = build_vertical_filter_complex(self.layout)
 
         ffmpeg_cmd = [
             "ffmpeg",
@@ -1748,11 +1745,11 @@ class WatcherManager:
             session.ensure_chat_listener()
             return True, f"Now monitoring chat for {session.name}"
 
-    def start(self, target: str, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny"):
+    def start(self, target: str, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur"):
         with self.lock:
             session = self.get_session(target)
             self.active_creator = session.name
-            return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model)
+            return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model, layout=layout)
 
     def stop(self, target: Optional[str] = None):
         with self.lock:
@@ -2310,6 +2307,7 @@ class StartRequest(BaseModel):
     min_messages: int = 5
     quality: str = "720p60,best"
     whisper_model: str = "tiny"
+    layout: str = "blur"
 
 
 class SelectCreatorRequest(BaseModel):
@@ -2331,6 +2329,7 @@ def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
         min_messages=req.min_messages,
         quality=req.quality,
         whisper_model=req.whisper_model,
+        layout=req.layout,
     )
     if not success:
         raise HTTPException(status_code=400, detail=msg)
@@ -2404,6 +2403,7 @@ async def api_upload_video(
     file: UploadFile = File(...),
     creator: str = Form("uploads"),
     whisper_model: str = Form("tiny"),
+    layout: str = Form("blur"),
     user: dict = Depends(get_current_user),
 ):
     _check_rate_limit(f"upload:{user['id']}", max_calls=6, window_sec=60)
@@ -2462,16 +2462,9 @@ async def api_upload_video(
         def process_upload(progress_cb=None):
             try:
                 if progress_cb:
-                    progress_cb(30, "Encoding 9:16 vertical video...")
-                manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short...")
-                filter_complex = (
-                    "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
-                    "crop=270:480,"
-                    "boxblur=8:2,"
-                    "scale=1080:1920[bg];"
-                    "[0:v]scale=1080:-2[fg];"
-                    "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
-                )
+                    progress_cb(30, f"Encoding 9:16 ({layout}) video...")
+                manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
+                filter_complex = build_vertical_filter_complex(layout)
                 cmd = [
                     "ffmpeg", "-y", "-i", str(temp_input),
                     "-filter_complex", filter_complex,
@@ -3398,6 +3391,13 @@ def index_page():
                 <option value="small">Small (High Accuracy)</option>
               </select>
             </div>
+            <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
+              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">9:16 Clip Layout</span>
+              <select id="home-opt-layout" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
+                <option value="blur">Blurred 9:16 (Default)</option>
+                <option value="split">Split-Screen (Facecam + Game)</option>
+              </select>
+            </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10 flex flex-col justify-between">
               <div>
                 <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Gemini AI Headlines</span>
@@ -4201,6 +4201,7 @@ def index_page():
       const minMsgs = parseInt(document.getElementById('home-opt-min').value) || 5;
       const quality = document.getElementById('home-opt-quality').value || "720p60,720p,best";
       const model = document.getElementById('home-opt-model').value || "tiny";
+      const layout = document.getElementById('home-opt-layout')?.value || "blur";
 
       updatePlayerEmbed(target);
 
@@ -4212,7 +4213,8 @@ def index_page():
             target: target,
             min_messages: minMsgs,
             quality: quality,
-            whisper_model: model
+            whisper_model: model,
+            layout: layout
           })
         });
         const data = await res.json();
@@ -4324,11 +4326,13 @@ def index_page():
     async function uploadVideoFile(file) {
       const creator = activeCreator && activeCreator !== 'ALL' ? activeCreator : (document.getElementById('home-select-creator').value || "uploads");
       const model = document.getElementById('home-opt-model').value || "tiny";
+      const layout = document.getElementById('home-opt-layout')?.value || "blur";
       
       const formData = new FormData();
       formData.append("file", file);
       formData.append("creator", creator);
       formData.append("whisper_model", model);
+      formData.append("layout", layout);
 
       alert(`Uploading '${file.name}' to creator '${creator}' for 9:16 vertical conversion...`);
 

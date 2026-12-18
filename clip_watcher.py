@@ -387,9 +387,35 @@ class SpikeDetector:
 _WHISPER_LOCK = threading.Lock()
 
 
+def build_vertical_filter_complex(layout: str = "blur") -> str:
+    """
+    Returns the FFmpeg filter_complex string for 1080x1920 9:16 vertical output.
+    - 'blur': Full uncropped center video with blurred top/bottom background.
+    - 'split': Facecam (top-left corner crop -> 1080x640) stacked above center gameplay (1080x1280).
+    """
+    mode = (layout or "blur").strip().lower()
+    if mode == "split":
+        return (
+            "[0:v]crop=iw*0.28:ih*0.28:0:0,"
+            "scale=1080:640:force_original_aspect_ratio=increase,"
+            "crop=1080:640[cam];"
+            "[0:v]scale=1080:1280:force_original_aspect_ratio=increase,"
+            "crop=1080:1280[game];"
+            "[cam][game]vstack=inputs=2[v]"
+        )
+    return (
+        "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
+        "crop=270:480,"
+        "boxblur=8:2,"
+        "scale=1080:1920[bg];"
+        "[0:v]scale=1080:-2[fg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
+    )
+
+
 class ClipProcessor:
     """
-    Cuts clips with FFmpeg (20s before + 10s after spike), center-crops to 9:16 vertical,
+    Cuts clips with FFmpeg (20s before + 10s after spike), crops to 9:16 vertical,
     and runs Whisper to generate .srt subtitles.
     Organizes clips into per-streamer directories under clips/<streamer>/.
     """
@@ -402,6 +428,7 @@ class ClipProcessor:
         whisper_model: str = "base",
         enable_whisper: bool = True,
         on_log=None,
+        layout: str = "blur",
     ):
         self.rec_path = rec_path
         self.streamer_name = streamer_name
@@ -411,6 +438,7 @@ class ClipProcessor:
         self.whisper_model_name = whisper_model
         self.enable_whisper = enable_whisper
         self.on_log = on_log
+        self.layout = (layout or "blur").strip().lower()
         self.work_queue = queue.Queue()
         self.running = True
         self.worker_thread = threading.Thread(target=self._worker, daemon=True, name="ClipProcessorWorker")
@@ -475,17 +503,9 @@ class ClipProcessor:
             print(f"[Clip #{clip_id}] Recording file {self.rec_path} empty or missing.")
             return
 
-        print(f"[FFmpeg] Cutting Clip #{clip_id}: {out_clip_path.name} (start: {start_time:.1f}s, dur: {duration:.1f}s, 9:16 vertical blurred background)...")
+        print(f"[FFmpeg] Cutting Clip #{clip_id}: {out_clip_path.name} (start: {start_time:.1f}s, dur: {duration:.1f}s, 9:16 layout={self.layout})...")
 
-        # 9:16 Vertical with full uncropped center video and blurred top/bottom background (optimized)
-        filter_complex = (
-            "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
-            "crop=270:480,"
-            "boxblur=8:2,"
-            "scale=1080:1920[bg];"
-            "[0:v]scale=1080:-2[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
-        )
+        filter_complex = build_vertical_filter_complex(self.layout)
 
         ffmpeg_cmd = [
             "ffmpeg",
