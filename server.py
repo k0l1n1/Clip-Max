@@ -1994,6 +1994,142 @@ def get_user_manager(user_id: int) -> WatcherManager:
         return _USER_MANAGERS[user_id]
 
 
+REC_RETENTION_HOURS = int(os.environ.get("REC_RETENTION_HOURS", "24"))
+TRASH_RETENTION_DAYS = int(os.environ.get("TRASH_RETENTION_DAYS", "7"))
+EXPORTS_RETENTION_HOURS = int(os.environ.get("EXPORTS_RETENTION_HOURS", "24"))
+
+
+def _active_recording_paths() -> set[Path]:
+    active = set()
+    with _MANAGERS_LOCK:
+        for mgr in _USER_MANAGERS.values():
+            with mgr.lock:
+                for sess in mgr.sessions.values():
+                    if sess.is_running and sess.recorder and getattr(sess.recorder, "rec_path", None):
+                        try:
+                            active.add(Path(sess.recorder.rec_path).resolve())
+                        except Exception:
+                            pass
+    return active
+
+
+def _dir_size_bytes(folder: Path) -> int:
+    total = 0
+    if not folder.exists():
+        return 0
+    for f in folder.rglob("*"):
+        if f.is_file():
+            try:
+                total += f.stat().st_size
+            except Exception:
+                pass
+    return total
+
+
+def get_user_storage_stats(user_id: int) -> dict:
+    user_clips, user_rec = get_user_dirs(user_id)
+    trash_bytes = _dir_size_bytes(user_clips / "_trash")
+    exports_bytes = _dir_size_bytes(user_clips / "_exports")
+    total_clips_bytes = _dir_size_bytes(user_clips)
+    active_clips_bytes = max(0, total_clips_bytes - trash_bytes - exports_bytes)
+    rec_bytes = _dir_size_bytes(user_rec)
+    mb = 1024 * 1024
+    return {
+        "clips_mb": round(active_clips_bytes / mb, 2),
+        "recordings_mb": round(rec_bytes / mb, 2),
+        "trash_mb": round(trash_bytes / mb, 2),
+        "exports_mb": round(exports_bytes / mb, 2),
+        "retention_rec_hours": REC_RETENTION_HOURS,
+        "retention_trash_days": TRASH_RETENTION_DAYS,
+    }
+
+
+def run_storage_cleanup(
+    rec_hours: int = REC_RETENTION_HOURS,
+    trash_days: int = TRASH_RETENTION_DAYS,
+    exports_hours: int = EXPORTS_RETENTION_HOURS,
+    user_id: int | None = None,
+) -> dict:
+    """
+    Removes expired full-stream recordings, temporary _exports, and aged _trash items
+    while skipping any file actively being recorded.
+    """
+    now = time.time()
+    rec_cutoff = now - max(0, rec_hours) * 3600
+    trash_cutoff = now - max(0, trash_days) * 86400
+    exports_cutoff = now - max(0, exports_hours) * 3600
+    active_paths = _active_recording_paths()
+
+    deleted_recordings = 0
+    deleted_trash = 0
+    deleted_exports = 0
+    freed_bytes = 0
+
+    rec_dirs = [REC_DIR / f"user_{user_id}"] if user_id is not None else [d for d in REC_DIR.iterdir() if d.is_dir() and d.name.startswith("user_")]
+    for rdir in rec_dirs:
+        if not rdir.exists():
+            continue
+        for f in list(rdir.iterdir()):
+            if f.is_file():
+                try:
+                    if f.resolve() in active_paths:
+                        continue
+                    if f.stat().st_mtime < rec_cutoff:
+                        freed_bytes += f.stat().st_size
+                        f.unlink()
+                        deleted_recordings += 1
+                except Exception:
+                    pass
+
+    clip_dirs = [CLIPS_DIR / f"user_{user_id}"] if user_id is not None else [d for d in CLIPS_DIR.iterdir() if d.is_dir() and d.name.startswith("user_")]
+    for cdir in clip_dirs:
+        if not cdir.exists():
+            continue
+        trash_dir = cdir / "_trash"
+        if trash_dir.exists():
+            for entry in list(trash_dir.iterdir()):
+                if entry.is_dir():
+                    try:
+                        if entry.stat().st_mtime < trash_cutoff:
+                            freed_bytes += _dir_size_bytes(entry)
+                            shutil.rmtree(entry, ignore_errors=True)
+                            deleted_trash += 1
+                    except Exception:
+                        pass
+        exports_dir = cdir / "_exports"
+        if exports_dir.exists():
+            for f in list(exports_dir.iterdir()):
+                if f.is_file():
+                    try:
+                        if f.stat().st_mtime < exports_cutoff:
+                            freed_bytes += f.stat().st_size
+                            f.unlink()
+                            deleted_exports += 1
+                    except Exception:
+                        pass
+
+    return {
+        "deleted_recordings": deleted_recordings,
+        "deleted_trash": deleted_trash,
+        "deleted_exports": deleted_exports,
+        "freed_mb": round(freed_bytes / (1024 * 1024), 2),
+    }
+
+
+def _storage_cleanup_loop():
+    while True:
+        try:
+            res = run_storage_cleanup()
+            if res["deleted_recordings"] or res["deleted_trash"] or res["deleted_exports"]:
+                print(f"[AutoCleanup] Cleaned {res}")
+        except Exception as e:
+            print(f"[AutoCleanup] Warning: {e}")
+        time.sleep(3600)
+
+
+threading.Thread(target=_storage_cleanup_loop, daemon=True, name="StorageCleanupThread").start()
+
+
 class AuthRequest(BaseModel):
     username: str
     password: str
@@ -2477,6 +2613,22 @@ def api_empty_trash(user: dict = Depends(get_current_user)):
     if not success:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "ok", "message": msg}
+
+
+class StorageCleanupRequest(BaseModel):
+    clean_all_recordings: bool = False
+
+
+@app.get("/api/storage/stats")
+def api_storage_stats(user: dict = Depends(get_current_user)):
+    return {"status": "ok", "stats": get_user_storage_stats(user["id"])}
+
+
+@app.post("/api/storage/cleanup")
+def api_storage_cleanup(req: StorageCleanupRequest, user: dict = Depends(get_current_user)):
+    rec_hours = 0 if req.clean_all_recordings else REC_RETENTION_HOURS
+    result = run_storage_cleanup(rec_hours=rec_hours, user_id=user["id"])
+    return {"status": "ok", "cleanup": result, "stats": get_user_storage_stats(user["id"])}
 
 
 @app.post("/api/open-folder")
@@ -5478,6 +5630,27 @@ def index_page():
       pollStatus();
     }
 
+    async function cleanOldRecordings() {
+      const btn = document.getElementById('btn-clean-old-rec');
+      const note = document.getElementById('trash-storage-note');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/storage/cleanup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clean_all_recordings: true })
+        });
+        const data = await res.json();
+        if (res.ok && note && data.cleanup) {
+          note.textContent = `Cleaned ${data.cleanup.deleted_recordings} raw recording(s), freed ${data.cleanup.freed_mb} MB.`;
+        }
+      } catch (err) {
+        console.error('Cleanup error:', err);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
@@ -5496,10 +5669,18 @@ def index_page():
         <button onclick="closeTrashModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
       </div>
       <div id="trash-items-list" class="max-h-72 overflow-y-auto space-y-2 custom-scroll"></div>
-      <div class="flex items-center justify-between pt-2 border-t border-white/10">
-        <button onclick="emptyAllTrash()" class="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer transition">
-          Empty Trash Permanently
-        </button>
+      <div id="trash-storage-note" class="text-[11px] font-mono text-neutral-500">
+        Auto-cleanup: Trash items expire after 7 days &bull; Raw recordings expire after 24h.
+      </div>
+      <div class="flex items-center justify-between pt-2 border-t border-white/10 gap-2 flex-wrap">
+        <div class="flex items-center gap-3">
+          <button onclick="emptyAllTrash()" class="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer transition">
+            Empty Trash Permanently
+          </button>
+          <button id="btn-clean-old-rec" onclick="cleanOldRecordings()" class="text-xs text-amber-400 hover:text-amber-300 font-medium cursor-pointer transition">
+            Clean Raw Recordings
+          </button>
+        </div>
         <button onclick="closeTrashModal()" class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 text-white cursor-pointer transition">
           Close
         </button>

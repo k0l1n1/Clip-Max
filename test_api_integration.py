@@ -260,7 +260,16 @@ def run_tests():
     print(f"27. POST /api/clips/burn path safety: code={code}")
     assert code == 404
 
-    print("=== ALL 27 API TESTS PASSED SUCCESSFULLY! ===")
+    # 28. Test Storage Stats & Auto-Cleanup endpoints
+    code, res = req("/api/storage/stats")
+    print(f"28a. GET /api/storage/stats: code={code}, stats={res.get('stats')}")
+    assert code == 200 and "clips_mb" in res.get("stats", {})
+
+    code, res = req("/api/storage/cleanup", method="POST", data={"clean_all_recordings": False})
+    print(f"28b. POST /api/storage/cleanup: code={code}, cleanup={res.get('cleanup')}")
+    assert code == 200 and "freed_mb" in res.get("cleanup", {})
+
+    print("=== ALL 28 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()
