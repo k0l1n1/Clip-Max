@@ -49,6 +49,7 @@ from clip_watcher import (
     burn_clip_overlays,
     extract_youtube_video_id,
     resolve_stream_target,
+    trim_clip_file,
 )
 
 app = FastAPI(title="clip-watcher Studio")
@@ -2547,6 +2548,61 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     }
 
 
+class TrimClipRequest(BaseModel):
+    clip_url: str
+    start_sec: float
+    end_sec: float
+
+
+@app.post("/api/clips/trim")
+def api_trim_clip(req: TrimClipRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
+    clean_url = req.clip_url.lstrip("/")
+    user_prefix = f"clips/user_{user['id']}/"
+    if clean_url.startswith(user_prefix):
+        clean_url = clean_url[len(user_prefix):]
+    elif clean_url.startswith("clips/"):
+        clean_url = clean_url[6:]
+    mp4_path = (manager.clips_dir / clean_url).resolve()
+    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    creator_dir = mp4_path.parent
+    out_name = f"{mp4_path.stem}_trim_{int(req.start_sec)}s_{int(req.end_sec)}s.mp4"
+    out_path = creator_dir / out_name
+    if out_path.exists():
+        out_name = f"{mp4_path.stem}_trim_{int(time.time())}.mp4"
+        out_path = creator_dir / out_name
+
+    out_srt = out_path.with_suffix(".srt")
+    ok, msg = trim_clip_file(
+        mp4_path,
+        out_path,
+        start_sec=float(req.start_sec),
+        end_sec=float(req.end_sec),
+        srt_path=mp4_path.with_suffix(".srt"),
+        out_srt_path=out_srt,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+
+    src_title = mp4_path.with_suffix(".title")
+    if src_title.exists():
+        try:
+            out_path.with_suffix(".title").write_text(src_title.read_text(encoding="utf-8"), encoding="utf-8")
+        except Exception:
+            pass
+
+    return {
+        "status": "ok",
+        "message": msg,
+        "clip_url": f"/clips/user_{user['id']}/{creator_dir.name}/{out_name}",
+        "srt_url": f"/clips/user_{user['id']}/{creator_dir.name}/{out_srt.name}" if out_srt.exists() else None,
+        "filename": out_name,
+    }
+
+
 @app.post("/api/videos/delete-session")
 def api_delete_session_videos_post(req: dict, user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
@@ -3656,6 +3712,29 @@ def index_page():
 
           <button onclick="toggleModalLoop()" id="btn-modal-loop" title="Toggle Loop" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Trim Clip Controls -->
+      <div class="p-2.5 rounded-xl bg-black/50 border border-neutral-800 space-y-2">
+        <div class="flex items-center justify-between text-[11px] text-neutral-400">
+          <span class="font-semibold text-neutral-300">Trim Clip (seconds)</span>
+          <span id="trim-feedback" class="font-mono text-[10px] text-emerald-400 hidden"></span>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs">
+          <input id="trim-start-sec" type="number" min="0" step="0.5" value="0"
+            class="w-16 bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs text-white font-mono" />
+          <button type="button" onclick="setTrimPoint('start')" class="px-2 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[10px] text-neutral-300 cursor-pointer">
+            Set Start
+          </button>
+          <input id="trim-end-sec" type="number" min="0.5" step="0.5" value="30"
+            class="w-16 bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs text-white font-mono" />
+          <button type="button" onclick="setTrimPoint('end')" class="px-2 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[10px] text-neutral-300 cursor-pointer">
+            Set End
+          </button>
+          <button type="button" id="btn-modal-trim-save" onclick="trimModalClip()" class="ml-auto px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-300 text-[11px] font-bold cursor-pointer transition">
+            Save Trim
           </button>
         </div>
       </div>
@@ -4966,8 +5045,15 @@ def index_page():
       }
 
       player.onloadedmetadata = () => {
-        document.getElementById('modal-time-dur').textContent = formatSeconds(player.duration || 0);
+        const dur = player.duration || 0;
+        document.getElementById('modal-time-dur').textContent = formatSeconds(dur);
         document.getElementById('modal-seek').value = 0;
+        const startEl = document.getElementById('trim-start-sec');
+        const endEl = document.getElementById('trim-end-sec');
+        const trimFb = document.getElementById('trim-feedback');
+        if (startEl) startEl.value = '0';
+        if (endEl && dur > 0) endEl.value = dur.toFixed(1);
+        if (trimFb) trimFb.classList.add('hidden');
       };
 
       player.ontimeupdate = () => {
@@ -5000,6 +5086,72 @@ def index_page():
       const player = document.getElementById('modal-video-player');
       if (player) player.pause();
       modal.classList.add('hidden');
+    }
+
+    function setTrimPoint(which) {
+      const player = document.getElementById('modal-video-player');
+      if (!player) return;
+      const cur = (player.currentTime || 0).toFixed(1);
+      const el = document.getElementById(which === 'start' ? 'trim-start-sec' : 'trim-end-sec');
+      if (el) el.value = cur;
+    }
+
+    async function trimModalClip() {
+      if (!currentModalVideoUrl) return;
+      const startSec = parseFloat(document.getElementById('trim-start-sec')?.value || '0');
+      const endSec = parseFloat(document.getElementById('trim-end-sec')?.value || '0');
+      const btn = document.getElementById('btn-modal-trim-save');
+      const fb = document.getElementById('trim-feedback');
+      if (isNaN(startSec) || isNaN(endSec) || endSec - startSec < 0.5) {
+        if (fb) {
+          fb.textContent = 'End must be >= 0.5s after Start';
+          fb.className = 'font-mono text-[10px] text-rose-400';
+          fb.classList.remove('hidden');
+        }
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Trimming...';
+      }
+      try {
+        const res = await fetch('/api/clips/trim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clip_url: currentModalVideoUrl,
+            start_sec: startSec,
+            end_sec: endSec
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.clip_url) {
+          if (fb) {
+            fb.textContent = 'Saved trimmed clip!';
+            fb.className = 'font-mono text-[10px] text-emerald-400';
+            fb.classList.remove('hidden');
+          }
+          await pollStatus();
+          openReviewModal(data.clip_url, data.srt_url || '', document.getElementById('modal-header-title')?.textContent || 'Trimmed Clip');
+        } else {
+          if (fb) {
+            fb.textContent = data.detail || 'Trim failed';
+            fb.className = 'font-mono text-[10px] text-rose-400';
+            fb.classList.remove('hidden');
+          }
+        }
+      } catch (err) {
+        if (fb) {
+          fb.textContent = 'Network error';
+          fb.className = 'font-mono text-[10px] text-rose-400';
+          fb.classList.remove('hidden');
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Save Trim';
+        }
+      }
     }
 
     async function exportCaptionedModalClip() {

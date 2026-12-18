@@ -611,6 +611,98 @@ def burn_clip_overlays(
     return True, "Exported clip with burned-in captions & headline."
 
 
+def _srt_ts_to_seconds(ts: str) -> float | None:
+    m = re.match(r"(\d+):(\d+):(\d+)[,.](\d+)", ts.strip())
+    if not m:
+        return None
+    h, mi, s, ms = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4).ljust(3, "0")[:3])
+    return h * 3600 + mi * 60 + s + ms / 1000.0
+
+
+def _seconds_to_srt_ts(sec: float) -> str:
+    sec = max(0.0, sec)
+    ms = int(round((sec - int(sec)) * 1000))
+    total = int(sec)
+    if ms >= 1000:
+        total += 1
+        ms -= 1000
+    h = total // 3600
+    mi = (total % 3600) // 60
+    s = total % 60
+    return f"{h:02d}:{mi:02d}:{s:02d},{ms:03d}"
+
+
+def _shift_srt(src_srt: Path, dest_srt: Path, start_sec: float, end_sec: float):
+    if not src_srt.exists():
+        return
+    blocks = src_srt.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").strip().split("\n\n")
+    out_blocks = []
+    idx = 1
+    for block in blocks:
+        lines = block.split("\n")
+        if len(lines) < 2:
+            continue
+        tline = next((l for l in lines if "-->" in l), None)
+        if not tline:
+            continue
+        parts = tline.split("-->")
+        if len(parts) != 2:
+            continue
+        s0 = _srt_ts_to_seconds(parts[0])
+        s1 = _srt_ts_to_seconds(parts[1])
+        if s0 is None or s1 is None:
+            continue
+        if s1 <= start_sec or s0 >= end_sec:
+            continue
+        new_s0 = max(0.0, s0 - start_sec)
+        new_s1 = min(end_sec - start_sec, s1 - start_sec)
+        if new_s1 <= new_s0:
+            continue
+        text_lines = lines[lines.index(tline) + 1:]
+        if text_lines:
+            out_blocks.append(f"{idx}\n{_seconds_to_srt_ts(new_s0)} --> {_seconds_to_srt_ts(new_s1)}\n" + "\n".join(text_lines))
+            idx += 1
+    if out_blocks:
+        dest_srt.write_text("\n\n".join(out_blocks) + "\n", encoding="utf-8")
+
+
+def trim_clip_file(
+    mp4_path: Path,
+    output_path: Path,
+    start_sec: float,
+    end_sec: float,
+    srt_path: Path | None = None,
+    out_srt_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Trims a clip to [start_sec, end_sec] and shifts subtitles to stay synchronized."""
+    if not mp4_path.exists():
+        return False, "Source clip file not found."
+    if start_sec < 0 or end_sec <= start_sec or (end_sec - start_sec) < 0.5:
+        return False, "End time must be at least 0.5 seconds after start time."
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y",
+        "-ss", f"{start_sec:.2f}",
+        "-to", f"{end_sec:.2f}",
+        "-i", str(mp4_path.resolve()),
+        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        str(output_path.resolve()),
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0 or not output_path.exists():
+        return False, f"FFmpeg trim error: {res.stderr[-300:]}"
+
+    if srt_path and srt_path.exists() and out_srt_path:
+        try:
+            _shift_srt(srt_path, out_srt_path, start_sec, end_sec)
+        except Exception:
+            pass
+    return True, f"Trimmed clip ({end_sec - start_sec:.1f}s) saved."
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="clip-watcher: Record live stream (Twitch or YouTube), detect chat spikes, crop 9:16 vertical clips, and generate Whisper subtitles."

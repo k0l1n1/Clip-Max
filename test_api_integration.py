@@ -269,7 +269,12 @@ def run_tests():
     print(f"28b. POST /api/storage/cleanup: code={code}, cleanup={res.get('cleanup')}")
     assert code == 200 and "freed_mb" in res.get("cleanup", {})
 
-    print("=== ALL 28 API TESTS PASSED SUCCESSFULLY! ===")
+    # 29. Test Clip Trimmer endpoint (path safety & 404 on missing clip)
+    code, _ = req("/api/clips/trim", method="POST", data={"clip_url": "../../secret.mp4", "start_sec": 0, "end_sec": 5})
+    print(f"29. POST /api/clips/trim path safety: code={code}")
+    assert code == 404
+
+    print("=== ALL 29 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()
