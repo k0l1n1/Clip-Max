@@ -3199,33 +3199,50 @@ def index_page():
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
-    body { background-color: #070709; color: #f4f4f5; font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    :root { color-scheme: dark; }
+    body {
+      background-color: #050507;
+      color: #f4f4f5;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: -0.01em;
+    }
     .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
     .custom-scroll::-webkit-scrollbar-track { background: transparent; }
-    .custom-scroll::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
-    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
     .hero-glow {
-      background: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.12) 0%, rgba(244, 63, 94, 0.05) 35%, rgba(7, 7, 9, 0.98) 75%);
+      background-color: #050507;
+      background-image:
+        radial-gradient(ellipse 75% 45% at 50% -5%, rgba(99, 102, 241, 0.18), transparent 65%),
+        radial-gradient(ellipse 50% 35% at 85% 10%, rgba(244, 63, 94, 0.08), transparent 60%),
+        radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px;
     }
     .glass-card {
-      background: rgba(18, 18, 22, 0.72);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
+      background: linear-gradient(180deg, rgba(22, 22, 28, 0.82) 0%, rgba(13, 13, 17, 0.88) 100%);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
       border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.55);
     }
     .glass-card-hover {
-      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease, box-shadow 0.25s ease;
     }
     .glass-card-hover:hover {
-      border-color: rgba(255, 255, 255, 0.18);
-      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      border-color: rgba(255, 255, 255, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 20px 48px -12px rgba(0, 0, 0, 0.75);
       transform: translateY(-2px);
     }
     .live-badge-glow {
-      box-shadow: 0 0 14px rgba(239, 35, 60, 0.85);
+      box-shadow: 0 0 16px rgba(239, 35, 60, 0.75);
     }
+    @keyframes toastSlideIn {
+      from { opacity: 0; transform: translateY(12px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .toast-enter { animation: toastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
   </style>
 </head>
 <body class="h-screen flex overflow-hidden select-none bg-[#070709] text-white font-sans antialiased">
@@ -3234,20 +3251,25 @@ def index_page():
   <aside class="w-64 bg-[#09090b] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
     
     <!-- Brand Header -->
-    <div class="flex items-center justify-between px-2 pt-1 pb-1">
+    <div class="flex items-center justify-between px-2 pt-1.5 pb-2 border-b border-white/[0.06]">
       <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-black font-black text-xs tracking-tight shadow-md">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-white via-neutral-100 to-neutral-300 flex items-center justify-center text-black font-black text-xs tracking-tight shadow-[0_2px_12px_rgba(255,255,255,0.2)]">
           CM
         </div>
         <div class="flex flex-col">
           <div class="flex items-center gap-1.5">
             <span class="font-bold text-white text-sm tracking-tight">Clip Max</span>
-            <span class="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.2 rounded bg-white/10 text-neutral-300 border border-white/10">STUDIO</span>
+            <span class="text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">PRO</span>
           </div>
-          <span class="text-[10px] font-mono text-neutral-400">Broadcast Suite</span>
+          <span class="text-[10px] font-mono text-neutral-500">Broadcast Suite</span>
         </div>
       </div>
-      <div class="w-2 h-2 rounded-full bg-emerald-400" title="System Online"></div>
+      <div class="flex items-center gap-1.5">
+        <span class="relative flex h-2 w-2" title="System Online">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60"></span>
+          <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+        </span>
+      </div>
     </div>
 
     <!-- Home Button -->
@@ -3370,25 +3392,30 @@ def index_page():
 
       <!-- Center Hero: Clean Minimal Input -->
       <div class="my-auto max-w-2xl mx-auto w-full z-10 py-8">
-        <div class="text-center mb-6">
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-neutral-300 mb-3">
-            <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+        <div class="text-center mb-7">
+          <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-neutral-300 mb-4 shadow-sm">
+            <span class="relative flex h-2 w-2">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+            </span>
             <span>Autonomous Clipping &bull; 9:16 Vertical Subtitles</span>
           </div>
-          <h2 class="text-2xl md:text-4xl font-extrabold text-white tracking-tight">
+          <h2 class="text-3xl md:text-5xl font-extrabold tracking-tight bg-gradient-to-b from-white via-white to-neutral-400 bg-clip-text text-transparent pb-1">
             Clip Broadcast Streams
           </h2>
-          <p class="text-neutral-400 text-xs md:text-sm mt-1.5 font-normal">
-            Paste a Twitch, Kick, or YouTube stream link to generate captioned 9:16 vertical shorts.
+          <p class="text-neutral-400 text-xs md:text-sm mt-2 font-normal max-w-lg mx-auto">
+            Paste a Twitch, Kick, or YouTube stream link — or drop any video — to generate captioned 9:16 vertical shorts automatically.
           </p>
         </div>
 
         <!-- Main Input Card with Drag & Drop -->
+        <div class="p-[1px] rounded-2xl bg-gradient-to-b from-white/20 via-white/[0.07] to-transparent shadow-[0_24px_80px_-16px_rgba(99,102,241,0.22)]">
         <div id="drop-zone"
-          class="glass-card rounded-2xl p-4 flex flex-col gap-3 transition-all border border-white/10 hover:border-white/20">
+          class="glass-card rounded-2xl p-4 flex flex-col gap-3 transition-all border-0">
           
           <!-- Input Row -->
-          <div class="flex items-center gap-3 px-3 py-2 bg-black/50 rounded-xl border border-white/[0.08] focus-within:border-white/30 transition">
+          <div class="flex items-center gap-3 px-3.5 py-2.5 bg-black/60 rounded-xl border border-white/[0.08] focus-within:border-indigo-400/50 focus-within:ring-2 focus-within:ring-indigo-500/15 transition">
+            <svg class="w-4 h-4 text-neutral-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
             <input id="home-input-link" type="text"
               placeholder="Paste Twitch, Kick or YouTube link (e.g. https://twitch.tv/tarik)"
               onkeydown="if(event.key==='Enter') makeClipsFromHome()"
@@ -3425,8 +3452,9 @@ def index_page():
             <div class="flex items-center gap-3">
               <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
               <button onclick="makeClipsFromHome()"
-                class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer">
+                class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer shadow-[0_0_24px_rgba(255,255,255,0.22)] active:scale-95">
                 <span>Make Clips</span>
+                <span class="text-[11px]">&rarr;</span>
               </button>
             </div>
           </div>
@@ -3473,6 +3501,7 @@ def index_page():
           </div>
 
         </div>
+        </div>
 
         <!-- Active Background Job Queue Progress Bar -->
         <div id="active-jobs-bar" class="hidden mt-4 glass-card rounded-2xl p-3.5 border border-white/10 space-y-2">
@@ -3486,26 +3515,38 @@ def index_page():
       </div>
 
       <!-- Bottom 4 Stat Cards Row (Minimalist Design) -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-3xl mx-auto w-full z-10 pt-2">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3.5 max-w-3xl mx-auto w-full z-10 pt-2">
         
-        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
-          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Active Streams</span>
-          <div id="stat-recording" class="text-2xl font-bold text-white">0</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Active Streams</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          </div>
+          <div id="stat-recording" class="text-2xl font-extrabold text-white tracking-tight">0</div>
         </div>
 
-        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
-          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Clips Today</span>
-          <div id="stat-clips-today" class="text-2xl font-bold text-white">0</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Clips Today</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+          </div>
+          <div id="stat-clips-today" class="text-2xl font-extrabold text-white tracking-tight">0</div>
         </div>
 
-        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
-          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Spike Multiplier</span>
-          <div class="text-2xl font-bold text-white">1.82x</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Spike Multiplier</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          </div>
+          <div class="text-2xl font-extrabold text-white tracking-tight">1.82x</div>
         </div>
 
-        <div class="glass-card p-3.5 rounded-xl flex flex-col gap-1 border border-white/[0.07]">
-          <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Pending Posts</span>
-          <div class="text-2xl font-bold text-white">0</div>
+        <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Pending Posts</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-neutral-500"></span>
+          </div>
+          <div class="text-2xl font-extrabold text-white tracking-tight">0</div>
         </div>
 
       </div>
@@ -3646,6 +3687,7 @@ def index_page():
           </div>
 
         </div>
+        </div>
 
         <!-- Right Column: 9:16 Vertical Video Player (4 cols) -->
         <div class="xl:col-span-4 flex flex-col gap-4">
@@ -3753,6 +3795,7 @@ def index_page():
             </div>
           </div>
 
+        </div>
         </div>
 
       </div>
@@ -4238,7 +4281,7 @@ def index_page():
 
       let target = link || creatorDropdown;
       if (!target) {
-        alert("Please paste a Twitch, YouTube or Kick link, or select a creator.");
+        showToast("Please paste a Twitch, YouTube or Kick link, or select a creator.", "warning");
         return;
       }
 
@@ -4316,8 +4359,8 @@ def index_page():
         const data = await res.json();
 
         if (!res.ok) {
-          alert(data.detail || "Manual clip failed.");
-          label.textContent = "Cut Clip Now (Manual)";
+          showToast(data.detail || "Manual clip failed.", "error");
+          label.textContent = "Cut Clip (30s)";
           return;
         }
 
@@ -4340,8 +4383,8 @@ def index_page():
         }, 1000);
 
       } catch (err) {
-        alert("Error triggering manual clip: " + err);
-        label.textContent = "Cut Clip Now (Manual)";
+        showToast("Error triggering manual clip: " + err, "error");
+        label.textContent = "Cut Clip (30s)";
       }
     }
 
@@ -4397,7 +4440,7 @@ def index_page():
       formData.append("whisper_model", model);
       formData.append("layout", layout);
 
-      alert(`Uploading '${file.name}' to creator '${creator}' for 9:16 vertical conversion...`);
+      showToast(`Uploading '${file.name}' to '${creator}' for 9:16 vertical conversion...`, "info");
 
       try {
         const res = await fetch('/api/upload-video', {
@@ -4406,13 +4449,14 @@ def index_page():
         });
         const data = await res.json();
         if (res.ok) {
+          showToast(`Upload queued for '${creator}'!`, "success");
           switchView('STREAMER', { name: creator, handle: creator, platform: "upload" });
           pollStatus();
         } else {
-          alert(`Upload error: ${data.detail || 'Failed'}`);
+          showToast(`Upload error: ${data.detail || 'Failed'}`, "error");
         }
       } catch (err) {
-        alert("Upload network error: " + err);
+        showToast("Upload network error: " + err, "error");
       }
     }
 
@@ -4420,10 +4464,10 @@ def index_page():
     const dropZone = document.getElementById('drop-zone');
     if (dropZone) {
       ['dragenter', 'dragover'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('border-black', 'bg-neutral-100'); });
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
       });
       ['dragleave', 'drop'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('border-black', 'bg-neutral-100'); });
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
       });
       dropZone.addEventListener('drop', (e) => {
         const dt = e.dataTransfer;
@@ -4962,7 +5006,7 @@ def index_page():
       const handle = document.getElementById('modal-input-handle').value.trim() || name;
 
       if (!name) {
-        alert("Please enter a creator name.");
+        showToast("Please enter a creator name.", "warning");
         return;
       }
 
@@ -4975,13 +5019,14 @@ def index_page():
         const data = await res.json();
         if (res.ok) {
           closeNewCreatorModal();
+          showToast(`Added creator '${name}'`, "success");
           pollStatus();
           onSidebarCreatorClick(name);
         } else {
-          alert(`Error: ${data.detail || 'Could not add creator'}`);
+          showToast(data.detail || 'Could not add creator', "error");
         }
       } catch (err) {
-        alert("Connection error adding creator: " + err);
+        showToast("Connection error adding creator: " + err, "error");
       }
     }
 
@@ -5179,6 +5224,7 @@ def index_page():
           </div>
 
         </div>
+        </div>
       `).join('');
     }
 
@@ -5371,6 +5417,7 @@ def index_page():
         });
         const data = await res.json();
         if (res.ok && data.download_url) {
+          showToast("Export ready! Downloading captioned MP4...", "success");
           const a = document.createElement('a');
           a.href = data.download_url;
           a.download = data.filename || 'clip_captioned.mp4';
@@ -5378,10 +5425,10 @@ def index_page():
           a.click();
           a.remove();
         } else {
-          alert(data.detail || 'Could not burn captions into clip.');
+          showToast(data.detail || 'Could not burn captions into clip.', "error");
         }
       } catch (err) {
-        alert('Export error: ' + err);
+        showToast('Export error: ' + err, "error");
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -5885,6 +5932,58 @@ def index_page():
       }
     }
 
+    // ==========================================================
+    // Toast Notifications & Keyboard Shortcuts
+    // ==========================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const styles = {
+        success: 'border-emerald-500/35 bg-[#0c1411]/95 text-emerald-200',
+        error: 'border-rose-500/35 bg-[#160c0f]/95 text-rose-200',
+        warning: 'border-amber-500/35 bg-[#16120b]/95 text-amber-200',
+        info: 'border-indigo-500/35 bg-[#0d0f18]/95 text-indigo-100'
+      };
+      const dots = {
+        success: 'bg-emerald-400',
+        error: 'bg-rose-400',
+        warning: 'bg-amber-400',
+        info: 'bg-indigo-400'
+      };
+      const el = document.createElement('div');
+      el.className = `toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl border backdrop-blur-xl shadow-2xl text-xs font-medium max-w-sm ${styles[type] || styles.info}`;
+      el.innerHTML = `<span class="w-2 h-2 rounded-full shrink-0 ${dots[type] || dots.info}"></span><span class="leading-snug">${escapeHtml(String(message))}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        el.style.transition = 'all 0.2s ease';
+        setTimeout(() => el.remove(), 220);
+      }, 3600);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['modal-review', 'modal-new-creator', 'modal-gemini', 'modal-trash'].forEach(id => {
+          const m = document.getElementById(id);
+          if (m && !m.classList.contains('hidden')) {
+            if (id === 'modal-review' && typeof closeReviewModal === 'function') closeReviewModal();
+            else m.classList.add('hidden');
+          }
+        });
+      }
+      if (e.code === 'Space') {
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        const review = document.getElementById('modal-review');
+        const vid = document.getElementById('modal-video-player');
+        if (review && !review.classList.contains('hidden') && vid) {
+          e.preventDefault();
+          if (vid.paused) vid.play(); else vid.pause();
+        }
+      }
+    });
+
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
@@ -5926,6 +6025,8 @@ def index_page():
     </div>
   </div>
 
+  <!-- TOAST NOTIFICATIONS -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 </body>
 </html>
 """
