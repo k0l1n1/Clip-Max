@@ -238,11 +238,23 @@ def get_optional_user(request: Request) -> dict | None:
         return {"id": int(row["id"]), "username": str(row["username"])}
 
 
+def _get_default_user() -> dict:
+    with get_db() as conn:
+        row = conn.execute("SELECT id, username FROM users ORDER BY id ASC LIMIT 1").fetchone()
+        if row:
+            return {"id": int(row["id"]), "username": str(row["username"])}
+        salt = secrets.token_hex(16)
+        p_hash, _ = _hash_password(secrets.token_urlsafe(24), salt)
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?)",
+            ("studio", p_hash, salt, datetime.now().isoformat()),
+        )
+        return {"id": int(cur.lastrowid), "username": "studio"}
+
+
 def get_current_user(request: Request) -> dict:
     user = get_optional_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail="Authentication required. Please sign in.")
-    return user
+    return user if user else _get_default_user()
 
 
 def get_user_dirs(user_id: int) -> tuple[Path, Path]:
@@ -3330,15 +3342,6 @@ def index_page():
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap">
-          <!-- Account Badge & Logout -->
-          <div id="user-account-pill" class="hidden flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] border border-white/10 text-neutral-300">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-            <span id="current-username-label" class="font-semibold text-white"></span>
-            <button onclick="logoutUser()" class="ml-1 text-[11px] text-neutral-400 hover:text-rose-400 cursor-pointer transition border-l border-white/10 pl-2">
-              Sign out
-            </button>
-          </div>
-
           <!-- Gemini AI Key Button -->
           <button onclick="openGeminiModal()" id="btn-top-gemini"
             title="Configure Gemini API Key for viral title generation"
@@ -4435,13 +4438,8 @@ def index_page():
     }
 
     async function pollStatus() {
-      if (!isAuthenticated) return;
       try {
         const res = await fetch('/api/status');
-        if (res.status === 401) {
-          handleUnauthorized();
-          return;
-        }
         if (!res.ok) return;
         const data = await res.json();
         updateUI(data);
@@ -5798,122 +5796,7 @@ def index_page():
       }
     }
 
-    // ==========================================================
-    // Account Authentication (Sign In / Create Account)
-    // ==========================================================
-    let isAuthenticated = false;
-    let authMode = 'login';
     let statusPollHandle = null;
-
-    function switchAuthTab(mode) {
-      authMode = mode;
-      const loginTab = document.getElementById('tab-auth-login');
-      const regTab = document.getElementById('tab-auth-register');
-      const submitBtn = document.getElementById('btn-auth-submit');
-      const errBox = document.getElementById('auth-error-box');
-      if (errBox) errBox.classList.add('hidden');
-      if (mode === 'login') {
-        if (loginTab) loginTab.className = "flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer";
-        if (regTab) regTab.className = "flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer";
-        if (submitBtn) submitBtn.textContent = "Sign In";
-      } else {
-        if (regTab) regTab.className = "flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer";
-        if (loginTab) loginTab.className = "flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer";
-        if (submitBtn) submitBtn.textContent = "Create Account";
-      }
-    }
-
-    function handleUnauthorized() {
-      isAuthenticated = false;
-      if (statusPollHandle) {
-        clearInterval(statusPollHandle);
-        statusPollHandle = null;
-      }
-      const gate = document.getElementById('auth-gate');
-      if (gate) gate.classList.remove('hidden');
-      const pill = document.getElementById('user-account-pill');
-      if (pill) pill.classList.add('hidden');
-    }
-
-    function onAuthenticated(user) {
-      isAuthenticated = true;
-      const gate = document.getElementById('auth-gate');
-      if (gate) gate.classList.add('hidden');
-      const pill = document.getElementById('user-account-pill');
-      const nameEl = document.getElementById('current-username-label');
-      if (pill) pill.classList.remove('hidden');
-      if (nameEl) nameEl.textContent = user.username;
-      loadAISettings();
-      pollStatus();
-      if (!statusPollHandle) {
-        statusPollHandle = setInterval(pollStatus, 1500);
-      }
-    }
-
-    async function submitAuthForm(e) {
-      if (e) e.preventDefault();
-      const username = (document.getElementById('auth-input-username').value || '').trim();
-      const password = document.getElementById('auth-input-password').value || '';
-      const errBox = document.getElementById('auth-error-box');
-      const btn = document.getElementById('btn-auth-submit');
-
-      if (!username || !password) {
-        errBox.textContent = "Please enter both a username and password.";
-        errBox.classList.remove('hidden');
-        return;
-      }
-
-      btn.disabled = true;
-      errBox.classList.add('hidden');
-      try {
-        const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password })
-        });
-        const data = await res.json();
-        if (res.ok && data.user) {
-          document.getElementById('auth-input-password').value = '';
-          onAuthenticated(data.user);
-        } else {
-          errBox.textContent = data.detail || "Authentication failed.";
-          errBox.classList.remove('hidden');
-        }
-      } catch (err) {
-        errBox.textContent = "Network error: " + err;
-        errBox.classList.remove('hidden');
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    async function logoutUser() {
-      try {
-        await fetch('/api/auth/logout', { method: 'POST' });
-      } catch (err) {
-        console.error("Logout error:", err);
-      }
-      handleUnauthorized();
-    }
-
-    async function checkAuth() {
-      try {
-        const res = await fetch('/api/auth/me');
-        if (!res.ok) {
-          handleUnauthorized();
-          return;
-        }
-        const data = await res.json();
-        if (data.authenticated && data.user) {
-          onAuthenticated(data.user);
-        } else {
-          handleUnauthorized();
-        }
-      } catch (err) {
-        handleUnauthorized();
-      }
-    }
 
     // ==========================================================
     // Trash & Undo Recovery
@@ -6005,7 +5888,11 @@ def index_page():
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
-      checkAuth();
+      loadAISettings();
+      pollStatus();
+      if (!statusPollHandle) {
+        statusPollHandle = setInterval(pollStatus, 1500);
+      }
     });
   </script>
 
@@ -6039,49 +5926,6 @@ def index_page():
     </div>
   </div>
 
-  <!-- AUTHENTICATION GATE OVERLAY -->
-  <div id="auth-gate" class="hidden fixed inset-0 z-[100] bg-[#070709]/95 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="bg-[#101014] border border-white/15 rounded-3xl p-7 w-full max-w-md shadow-2xl space-y-5">
-      <div class="text-center space-y-1.5">
-        <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/10 border border-white/15 text-white font-black text-lg mb-1">
-          CM
-        </div>
-        <h2 class="text-lg font-extrabold text-white tracking-tight">Clip Max Studio</h2>
-        <p class="text-xs text-neutral-400">Sign in to access your private clips, creators, and AI settings</p>
-      </div>
-
-      <div class="flex items-center gap-1.5 p-1 bg-black/60 rounded-xl border border-white/10">
-        <button type="button" id="tab-auth-login" onclick="switchAuthTab('login')"
-          class="flex-1 py-2 rounded-lg text-xs font-bold bg-white text-black transition cursor-pointer">
-          Sign In
-        </button>
-        <button type="button" id="tab-auth-register" onclick="switchAuthTab('register')"
-          class="flex-1 py-2 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer">
-          Create Account
-        </button>
-      </div>
-
-      <form onsubmit="submitAuthForm(event)" class="space-y-3.5 text-xs">
-        <div>
-          <label class="block font-medium text-neutral-300 mb-1">Username</label>
-          <input id="auth-input-username" type="text" autocomplete="username" placeholder="3-32 chars (letters, numbers, _ . -)"
-            class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40" />
-        </div>
-        <div>
-          <label class="block font-medium text-neutral-300 mb-1">Password</label>
-          <input id="auth-input-password" type="password" autocomplete="current-password" placeholder="At least 6 characters"
-            class="w-full bg-black/70 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40" />
-        </div>
-
-        <div id="auth-error-box" class="hidden p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-mono"></div>
-
-        <button type="submit" id="btn-auth-submit"
-          class="w-full bg-white hover:bg-neutral-200 text-black font-bold py-2.5 rounded-xl text-xs transition cursor-pointer shadow-lg">
-          Sign In
-        </button>
-      </form>
-    </div>
-  </div>
 </body>
 </html>
 """

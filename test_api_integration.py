@@ -25,13 +25,13 @@ def run_tests():
     global AUTH_TOKEN
     print("=== STARTING FULL API INTEGRATION TEST ===")
 
-    # 0a. Unauthenticated requests must be rejected (401)
+    # 0a. Direct access without login must succeed (200)
     code, res = req("/api/status", token="")
-    print(f"0a. Unauthenticated GET /api/status: code={code}")
-    assert code == 401, f"Expected 401 without login, got {code}"
+    print(f"0a. Direct GET /api/status (no login): code={code}")
+    assert code == 200, f"Expected 200 without login, got {code}"
 
     code, res = req("/api/settings/ai", token="")
-    assert code == 401, f"Expected 401 on /api/settings/ai without login, got {code}"
+    assert code == 200, f"Expected 200 on /api/settings/ai without login, got {code}"
 
     # 0b. Register User A and verify login token
     ts = int(time.time() * 1000)
@@ -219,17 +219,13 @@ def run_tests():
     print(f"23. Universal save (Builtin): code={code}, res={res.get('message')}")
     assert code == 200
 
-    # 24. Test logout invalidates session
-    code, res = req("/api/auth/logout", method="POST")
-    assert code == 200
+    # 24. Direct access without session token falls back to default studio user
+    AUTH_TOKEN = None
     code, _ = req("/api/status")
-    print(f"24. GET /api/status after logout: code={code}")
-    assert code == 401, f"Expected 401 after logout, got {code}"
+    print(f"24. GET /api/status without token: code={code}")
+    assert code == 200, f"Expected 200 without token, got {code}"
 
     # 25. Test Fix 3 security validations (path traversal & SSRF metadata block)
-    code, res = req("/api/auth/login", method="POST", data={"username": user_a, "password": "password123"}, token="")
-    assert code == 200
-    AUTH_TOKEN = res["token"]
 
     code, _ = req("/api/creators", method="POST", data={"name": "../escape", "platform": "twitch", "handle": "x"})
     print(f"25a. Path traversal creator rejected: code={code}")
