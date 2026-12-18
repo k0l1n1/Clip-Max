@@ -274,7 +274,12 @@ def run_tests():
     print(f"29. POST /api/clips/trim path safety: code={code}")
     assert code == 404
 
-    print("=== ALL 29 API TESTS PASSED SUCCESSFULLY! ===")
+    # 30. Test Background Job Queue endpoint
+    code, res = req("/api/jobs")
+    print(f"30. GET /api/jobs: code={code}, jobs={len(res.get('jobs', []))}")
+    assert code == 200 and "jobs" in res
+
+    print("=== ALL 30 API TESTS PASSED SUCCESSFULLY! ===")
 
 if __name__ == "__main__":
     run_tests()

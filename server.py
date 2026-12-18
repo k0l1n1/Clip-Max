@@ -1286,20 +1286,23 @@ class CreatorSession:
 
         self.manager.add_log(f"⏹️ [{self.name}] Custom Video Recording STOPPED (Point B marked, duration: {dur:.1f}s). Video is saving in background...")
 
-        threading.Thread(
-            target=self._process_custom_recording,
-            args=(start_t, end_t, dur, now_wall),
-            daemon=True,
-            name=f"CustomRec_{self.name}",
-        ).start()
+        submit_media_job(
+            self.manager.user_id,
+            f"Segment: {self.name} ({int(dur)}s)",
+            lambda cb: self._process_custom_recording(start_t, end_t, dur, now_wall, progress_cb=cb),
+        )
 
-        return True, f"Custom video segment ({int(dur)}s) saved! Processing and subtitles are generating in background."
+        return True, f"Custom video segment ({int(dur)}s) queued! Processing and subtitles are generating in background."
 
-    def _process_custom_recording(self, start_t: float, end_t: float, duration: float, wall_t: float):
+    def _process_custom_recording(self, start_t: float, end_t: float, duration: float, wall_t: float, progress_cb=None):
+        if progress_cb:
+            progress_cb(20, "Waiting for stream buffer...")
         time.sleep(4.0)
 
         if not self.recorder or not self.recorder.rec_path or not self.recorder.rec_path.exists():
             self.manager.add_log(f"[Custom Rec Error] Recording source for {self.name} not found.")
+            if progress_cb:
+                progress_cb(100, "Recording source missing")
             return
 
         rec_path = self.recorder.rec_path
@@ -1310,6 +1313,8 @@ class CreatorSession:
         out_srt = out_mp4.with_suffix(".srt")
 
         self.manager.add_log(f"[{self.name}] Exporting custom recording ({duration:.1f}s) to {out_mp4.name}...")
+        if progress_cb:
+            progress_cb(45, "Encoding 9:16 vertical clip...")
 
         filter_complex = (
             "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
@@ -1981,6 +1986,7 @@ class WatcherManager:
                 "clips": clips,
                 "sessions": sessions,
                 "trash_count": len(self.list_trash()),
+                "jobs": get_user_jobs(self.user_id),
             }
 
 
@@ -2129,6 +2135,75 @@ def _storage_cleanup_loop():
 
 
 threading.Thread(target=_storage_cleanup_loop, daemon=True, name="StorageCleanupThread").start()
+
+
+import concurrent.futures as _cf
+
+MAX_CONCURRENT_MEDIA_JOBS = int(os.environ.get("MAX_CONCURRENT_MEDIA_JOBS", "2"))
+_MEDIA_JOB_EXECUTOR = _cf.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_MEDIA_JOBS, thread_name_prefix="MediaJob")
+_JOBS_LOCK = threading.Lock()
+_MEDIA_JOBS: dict[str, dict] = {}
+
+
+def _update_job(job_id: str, status: str | None = None, progress: int | None = None, message: str | None = None):
+    with _JOBS_LOCK:
+        job = _MEDIA_JOBS.get(job_id)
+        if not job:
+            return
+        if status is not None:
+            job["status"] = status
+        if progress is not None:
+            job["progress"] = max(0, min(100, int(progress)))
+        if message is not None:
+            job["message"] = message
+        job["updated_at"] = time.time()
+
+
+def submit_media_job(user_id: int, label: str, fn) -> str:
+    job_id = f"job_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
+    now = time.time()
+    with _JOBS_LOCK:
+        _MEDIA_JOBS[job_id] = {
+            "id": job_id,
+            "user_id": int(user_id),
+            "label": label,
+            "status": "queued",
+            "progress": 5,
+            "message": "Queued for processing...",
+            "created_at": now,
+            "updated_at": now,
+        }
+        # Keep only the 30 most recent jobs per user
+        user_jobs = sorted([j for j in _MEDIA_JOBS.values() if j["user_id"] == int(user_id)], key=lambda x: x["created_at"])
+        for old in user_jobs[:-30]:
+            _MEDIA_JOBS.pop(old["id"], None)
+
+    def _runner():
+        _update_job(job_id, status="running", progress=15, message="Starting...")
+        try:
+            fn(lambda pct, msg: _update_job(job_id, status="running", progress=pct, message=msg))
+            with _JOBS_LOCK:
+                cur_status = _MEDIA_JOBS.get(job_id, {}).get("status")
+            if cur_status not in ("done", "error"):
+                _update_job(job_id, status="done", progress=100, message="Completed")
+        except Exception as e:
+            _update_job(job_id, status="error", progress=100, message=f"Failed: {e}")
+
+    _MEDIA_JOB_EXECUTOR.submit(_runner)
+    return job_id
+
+
+def get_user_jobs(user_id: int) -> list[dict]:
+    now = time.time()
+    with _JOBS_LOCK:
+        items = [
+            dict(j)
+            for j in _MEDIA_JOBS.values()
+            if j["user_id"] == int(user_id)
+            and (j["status"] in ("queued", "running") or (now - j["updated_at"]) < 120)
+        ]
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return items[:5]
 
 
 class AuthRequest(BaseModel):
@@ -2384,8 +2459,10 @@ async def api_upload_video(
         out_clip_path = target_dir / out_clip_name
         out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
-        def process_upload():
+        def process_upload(progress_cb=None):
             try:
+                if progress_cb:
+                    progress_cb(30, "Encoding 9:16 vertical video...")
                 manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short...")
                 filter_complex = (
                     "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
@@ -2408,6 +2485,8 @@ async def api_upload_video(
                 if res.returncode == 0:
                     manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
                     try:
+                        if progress_cb:
+                            progress_cb(70, "Transcribing subtitles (Whisper)...")
                         import whisper
                         from whisper.utils import get_writer
                         manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
@@ -2416,6 +2495,8 @@ async def api_upload_video(
                         writer = get_writer("srt", str(out_srt_path.parent))
                         writer(transcription, out_clip_path.stem)
                         manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
+                        if progress_cb:
+                            progress_cb(90, "Generating viral headline...")
                         generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
                     except Exception as e:
                         manager.add_log(f"Whisper transcription error: {e}")
@@ -2425,12 +2506,13 @@ async def api_upload_video(
                 if temp_input.exists():
                     temp_input.unlink(missing_ok=True)
 
-        threading.Thread(target=process_upload, daemon=True).start()
-        manager.add_log(f"[Upload] Received video: {safe_filename}. Converting to 9:16 vertical...")
+        job_id = submit_media_job(user["id"], f"Upload: {safe_filename}", process_upload)
+        manager.add_log(f"[Upload] Received video: {safe_filename}. Queued for 9:16 conversion...")
         return {
             "status": "ok",
-            "message": f"Processing '{safe_filename}' into 9:16 blurred short...",
+            "message": f"Queued '{safe_filename}' for 9:16 blurred short...",
             "creator": clean_creator,
+            "job_id": job_id,
         }
     except HTTPException:
         raise
@@ -2636,6 +2718,11 @@ def api_delete_clip_post(req: dict, user: dict = Depends(get_current_user)):
 def api_status(user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
     return manager.get_status()
+
+
+@app.get("/api/jobs")
+def api_list_jobs(user: dict = Depends(get_current_user)):
+    return {"status": "ok", "jobs": get_user_jobs(user["id"])}
 
 
 @app.get("/api/trash")
@@ -3322,6 +3409,15 @@ def index_page():
             </div>
           </div>
 
+        </div>
+
+        <!-- Active Background Job Queue Progress Bar -->
+        <div id="active-jobs-bar" class="hidden mt-4 glass-card rounded-2xl p-3.5 border border-white/10 space-y-2">
+          <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+            <span>Processing Queue</span>
+            <span id="active-jobs-count">0 active</span>
+          </div>
+          <div id="active-jobs-list" class="space-y-2"></div>
         </div>
 
       </div>
@@ -4290,6 +4386,42 @@ def index_page():
       }
     }
 
+    function renderJobsBar(jobs) {
+      const bar = document.getElementById('active-jobs-bar');
+      const list = document.getElementById('active-jobs-list');
+      const countEl = document.getElementById('active-jobs-count');
+      if (!bar || !list) return;
+      if (!jobs || jobs.length === 0) {
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      const activeCount = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
+      if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : 'Completed';
+      list.innerHTML = jobs.map(j => {
+        const badgeColor = j.status === 'error'
+          ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
+          : (j.status === 'done'
+            ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+            : 'text-indigo-300 bg-indigo-500/10 border-indigo-500/30');
+        const fillColor = j.status === 'error' ? 'bg-rose-500' : (j.status === 'done' ? 'bg-emerald-500' : 'bg-indigo-500');
+        return `
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-xs gap-2">
+              <span class="font-medium text-white truncate">${escapeHtml(j.label)}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="text-[10px] text-neutral-400 font-mono">${escapeHtml(j.message || '')}</span>
+                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded border uppercase ${badgeColor}">${escapeHtml(j.status)} ${j.progress}%</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div class="h-full ${fillColor} transition-all duration-300" style="width: ${Number(j.progress) || 0}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
     function updateUI(data) {
       allClipsData = data.clips || [];
       allCreatorsData = data.creators || [];
@@ -4309,6 +4441,9 @@ def index_page():
       if (data.ai_active_label) {
         updateAISummaryBadges(data.ai_provider, data.ai_active_label, data.gemini_configured);
       }
+
+      // Background Job Queue Progress Bar
+      renderJobsBar(data.jobs || []);
 
       // 2. Streamer header state
       const streamerPill = document.getElementById('streamer-status-pill');
