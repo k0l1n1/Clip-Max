@@ -4,12 +4,12 @@ Test suite for clip-watcher components:
 1. Spike detection logic (10s buckets, median of last 3 min, 1.82x threshold, min messages).
 2. Cooldown debouncing.
 3. IRC message parsing and anonymous auth formatting.
-4. Center-crop 9:16 aspect ratio filter validation.
-5. End-to-end clip generation and Whisper .srt creation on synthetic media.
+4. Blurred 9:16 aspect ratio filter validation.
+5. End-to-end clip generation on synthetic media.
 """
 
 import os
-import shutil
+import tempfile
 import subprocess
 import sys
 import time
@@ -110,8 +110,9 @@ class TestIRCMessageTracking(unittest.TestCase):
 
 class TestMediaAndFFmpeg(unittest.TestCase):
     def setUp(self):
-        self.test_dir = Path("test_scratch")
-        self.test_dir.mkdir(exist_ok=True)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.test_dir = Path(scratch.name)
         self.test_rec = self.test_dir / "test_stream.mp4"
         self.test_clips = self.test_dir / "clips"
         self.test_clips.mkdir(exist_ok=True)
@@ -120,7 +121,7 @@ class TestMediaAndFFmpeg(unittest.TestCase):
         # Using ffmpeg
         ffmpeg_cmd = [
             "ffmpeg", "-y",
-            "-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=30",
+            "-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=5",
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
             "-t", "35",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -129,9 +130,6 @@ class TestMediaAndFFmpeg(unittest.TestCase):
         ]
         res = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(res.returncode, 0, f"FFmpeg failed to create test video: {res.stderr}")
-
-    def tearDown(self):
-        shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_clip_cutting_and_9_16_ratio(self):
         processor = ClipProcessor(rec_path=self.test_rec, streamer_name="test_streamer", clips_dir=self.test_clips, enable_whisper=False)
@@ -165,13 +163,13 @@ class TestMediaAndFFmpeg(unittest.TestCase):
             str(clip_file)
         ]
         probe_res = subprocess.run(probe_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if probe_res.returncode == 0:
-            width_str, height_str = probe_res.stdout.strip().split("x")
-            width, height = int(width_str), int(height_str)
-            # Check 9:16 vertical blurred background resolution (1080x1920)
-            self.assertEqual(width, 1080)
-            self.assertEqual(height, 1920)
-            print(f"[Verified] 9:16 Blurred layout dimensions: {width}x{height} (Aspect ratio: {width/height:.4f} == 9/16 = {9/16:.4f})")
+        self.assertEqual(probe_res.returncode, 0, probe_res.stderr)
+        width_str, height_str = probe_res.stdout.strip().split("x")
+        width, height = int(width_str), int(height_str)
+        # Check 9:16 vertical blurred background resolution (1080x1920)
+        self.assertEqual(width, 1080)
+        self.assertEqual(height, 1920)
+        print(f"[Verified] 9:16 Blurred layout dimensions: {width}x{height} (Aspect ratio: {width/height:.4f} == 9/16 = {9/16:.4f})")
 
 
 if __name__ == "__main__":
