@@ -1509,7 +1509,7 @@ class WatcherManager:
                 return False, str(e)
 
             creator_folder = (self.clips_dir / clean_name).resolve()
-            if not str(creator_folder).startswith(str(self.clips_dir.resolve())):
+            if self.clips_dir.resolve() not in creator_folder.parents:
                 return False, "Invalid creator folder path."
             creator_folder.mkdir(parents=True, exist_ok=True)
 
@@ -1596,7 +1596,7 @@ class WatcherManager:
             return False, "Invalid trash item ID."
         with self.lock:
             src_dir = (self.trash_dir / trash_id).resolve()
-            if not str(src_dir).startswith(str(self.trash_dir.resolve())) or not src_dir.exists():
+            if self.trash_dir.resolve() not in src_dir.parents or not src_dir.exists():
                 return False, "Trash item not found."
             meta_file = src_dir / "meta.json"
             if not meta_file.exists():
@@ -1604,7 +1604,7 @@ class WatcherManager:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
             creator = _sanitize_creator_name(meta.get("creator", "uploads"))
             dest_dir = (self.clips_dir / creator).resolve()
-            if not str(dest_dir).startswith(str(self.clips_dir.resolve())):
+            if self.clips_dir.resolve() not in dest_dir.parents:
                 return False, "Invalid destination folder."
             dest_dir.mkdir(parents=True, exist_ok=True)
             for f in src_dir.iterdir():
@@ -1622,7 +1622,7 @@ class WatcherManager:
             return False, "Invalid trash item ID."
         with self.lock:
             src_dir = (self.trash_dir / trash_id).resolve()
-            if not str(src_dir).startswith(str(self.trash_dir.resolve())) or not src_dir.exists():
+            if self.trash_dir.resolve() not in src_dir.parents or not src_dir.exists():
                 return False, "Trash item not found."
             shutil.rmtree(src_dir, ignore_errors=True)
             return True, "Permanently deleted from Trash."
@@ -1646,7 +1646,7 @@ class WatcherManager:
 
             deleted_count = 0
             creator_folder = (self.clips_dir / clean_name).resolve()
-            if not str(creator_folder).startswith(str(self.clips_dir.resolve())):
+            if self.clips_dir.resolve() not in creator_folder.parents:
                 return False, "Invalid streamer folder path."
             if creator_folder.exists() and creator_folder.is_dir():
                 for mp4 in list(creator_folder.glob("*.mp4")):
@@ -1669,7 +1669,7 @@ class WatcherManager:
                 clean_rel = clean_rel.split("clips/", 1)[1]
 
             target_file = (self.clips_dir / clean_rel).resolve()
-            if not str(target_file).startswith(str(self.clips_dir.resolve())):
+            if self.clips_dir.resolve() not in target_file.parents:
                 return False, "Invalid clip path."
 
             if not target_file.exists():
@@ -2498,7 +2498,7 @@ async def api_upload_video(
             raise HTTPException(status_code=400, detail="Uploaded file must be a video.")
 
         target_dir = (manager.clips_dir / clean_creator).resolve()
-        if not str(target_dir).startswith(str(manager.clips_dir.resolve())):
+        if manager.clips_dir.resolve() not in target_dir.parents:
             raise HTTPException(status_code=400, detail="Invalid creator folder path.")
         target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2633,6 +2633,14 @@ def api_delete_session_videos(streamer_name: str, user: dict = Depends(get_curre
     return {"status": "ok", "message": msg}
 
 
+def _resolve_clip(root: Path, owner_id: int, url: str) -> Path:
+    relative = url.lstrip("/").removeprefix("clips/").removeprefix(f"user_{owner_id}/")
+    path = (root / relative).resolve()
+    if root.resolve() not in path.parents or path.suffix.lower() != ".mp4" or not path.is_file():
+        raise HTTPException(status_code=404, detail="Clip not found")
+    return path
+
+
 class UpdateTitleRequest(BaseModel):
     clip_url: str
     title: str
@@ -2641,15 +2649,7 @@ class UpdateTitleRequest(BaseModel):
 @app.post("/api/clips/title")
 def api_update_clip_title(req: UpdateTitleRequest, user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
-    clean_url = req.clip_url.lstrip("/")
-    user_prefix = f"clips/user_{user['id']}/"
-    if clean_url.startswith(user_prefix):
-        clean_url = clean_url[len(user_prefix):]
-    elif clean_url.startswith("clips/"):
-        clean_url = clean_url[6:]
-    mp4_path = (manager.clips_dir / clean_url).resolve()
-    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
-        raise HTTPException(status_code=404, detail="Clip not found")
+    mp4_path = _resolve_clip(manager.clips_dir, user["id"], req.clip_url)
     title_path = mp4_path.with_suffix(".title")
     title_path.write_text(req.title.strip().upper(), encoding="utf-8")
     return {"status": "ok", "title": req.title.strip().upper()}
@@ -2665,15 +2665,7 @@ class BurnClipRequest(BaseModel):
 def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
     manager = get_user_manager(user["id"])
-    clean_url = req.clip_url.lstrip("/")
-    user_prefix = f"clips/user_{user['id']}/"
-    if clean_url.startswith(user_prefix):
-        clean_url = clean_url[len(user_prefix):]
-    elif clean_url.startswith("clips/"):
-        clean_url = clean_url[6:]
-    mp4_path = (manager.clips_dir / clean_url).resolve()
-    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
-        raise HTTPException(status_code=404, detail="Clip not found")
+    mp4_path = _resolve_clip(manager.clips_dir, user["id"], req.clip_url)
 
     creator_name = mp4_path.parent.name
     srt_file = mp4_path.with_suffix(".srt") if req.include_subtitles else None
@@ -2705,15 +2697,7 @@ class TrimClipRequest(BaseModel):
 def api_trim_clip(req: TrimClipRequest, user: dict = Depends(get_current_user)):
     _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
     manager = get_user_manager(user["id"])
-    clean_url = req.clip_url.lstrip("/")
-    user_prefix = f"clips/user_{user['id']}/"
-    if clean_url.startswith(user_prefix):
-        clean_url = clean_url[len(user_prefix):]
-    elif clean_url.startswith("clips/"):
-        clean_url = clean_url[6:]
-    mp4_path = (manager.clips_dir / clean_url).resolve()
-    if not str(mp4_path).startswith(str(manager.clips_dir.resolve())) or not mp4_path.exists():
-        raise HTTPException(status_code=404, detail="Clip not found")
+    mp4_path = _resolve_clip(manager.clips_dir, user["id"], req.clip_url)
 
     creator_dir = mp4_path.parent
     out_name = f"{mp4_path.stem}_trim_{int(req.start_sec)}s_{int(req.end_sec)}s.mp4"
