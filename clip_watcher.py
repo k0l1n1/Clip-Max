@@ -21,7 +21,6 @@ import argparse
 import collections
 import datetime
 import json
-import os
 import queue
 import re
 import shutil
@@ -32,6 +31,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Force unbuffered stdout for immediate live logging
 if hasattr(sys.stdout, "reconfigure"):
@@ -62,50 +62,57 @@ def extract_youtube_video_id(url_or_id: str) -> str | None:
     return None
 
 
-def resolve_stream_target(target: str) -> dict:
-    """
-    Detects whether target is Twitch, YouTube, or Kick, resolving URLs and identifiers.
-    """
-    t = target.strip()
-    is_yt = ("youtube.com" in t) or ("youtu.be" in t) or (extract_youtube_video_id(t) is not None and not t.isalnum())
-    is_kick = ("kick.com" in t)
-
-    if is_yt:
-        vid_id = extract_youtube_video_id(t)
-        if vid_id:
-            stream_url = f"https://www.youtube.com/watch?v={vid_id}"
-            display_name = f"youtube_{vid_id}"
-        else:
-            # Channel URL like @Channel/live
-            stream_url = t if t.startswith("http") else f"https://{t}"
-            display_name = re.sub(r"[^a-zA-Z0-9_]", "_", t.split("/")[-1])
-            vid_id = None
-
-        return {
-            "platform": "youtube",
-            "stream_url": stream_url,
-            "display_name": display_name,
-            "youtube_video_id": vid_id,
-        }
-    elif is_kick:
-        clean = re.sub(r"^https?://(?:www\.)?kick\.com/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("/")[0].lstrip("@").lstrip("#")
-        return {
-            "platform": "kick",
-            "stream_url": f"https://kick.com/{clean}",
-            "display_name": clean,
-            "channel": clean,
-        }
+def resolve_stream_target(target: str, platform: str | None = None) -> dict:
+    """Normalize exact channel handles and supported public stream URLs."""
+    raw = target.strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        raise ValueError("Enter a channel handle or a stream URL.")
+    if "/" in raw or "." in raw:
+        url = urlsplit(raw if "://" in raw else "https://" + raw)
+        host = (url.hostname or "").lower().removeprefix("www.")
+        if url.scheme not in ("http", "https") or url.netloc.lower() != url.hostname:
+            raise ValueError("Use a standard Twitch, YouTube or Kick URL.")
+        sites = {"twitch.tv": "twitch", "kick.com": "kick", "youtube.com": "youtube",
+                 "m.youtube.com": "youtube", "youtu.be": "youtube"}
+        platform = sites.get(host)
+        if not platform:
+            raise ValueError("Only Twitch, YouTube and Kick URLs are supported.")
+        handle = url.path.strip("/")
     else:
-        # Twitch channel
-        clean = re.sub(r"^https?://(?:www\.)?twitch\.tv/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("/")[0].lstrip("@").lstrip("#").lower()
-        return {
-            "platform": "twitch",
-            "stream_url": f"https://twitch.tv/{clean}",
-            "display_name": clean,
-            "channel": clean,
-        }
+        handle = raw
+        platform = platform or "twitch"
+
+    if platform == "youtube":
+        video_id = extract_youtube_video_id(raw)
+        if video_id:
+            return {"platform": platform, "stream_url": f"https://www.youtube.com/watch?v={video_id}",
+                    "display_name": f"youtube_{video_id}", "youtube_video_id": video_id}
+        handle = handle.removesuffix("/live")
+        if handle in ("watch", "live", "shorts") or not re.fullmatch(r"(?:@|channel/|c/|user/)?[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}", handle):
+            raise ValueError("Use a YouTube channel or live video link.")
+        if "/" not in handle and not handle.startswith("@"):
+            handle = "@" + handle
+        return {"platform": platform, "stream_url": f"https://www.youtube.com/{handle}/live",
+                "display_name": handle.split("/")[-1].lstrip("@"), "youtube_video_id": None}
+
+    channel = handle.lstrip("@#").lower()
+    if platform not in ("twitch", "kick") or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", channel):
+        raise ValueError("Enter a single Twitch or Kick channel name.")
+    domain = "kick.com" if platform == "kick" else "twitch.tv"
+    return {"platform": platform, "stream_url": f"https://{domain}/{channel}",
+            "display_name": channel, "channel": channel}
+
+
+def youtube_live_id(target: dict) -> str | None:
+    if target.get("youtube_video_id"):
+        return target["youtube_video_id"]
+    try:
+        probe = subprocess.run([sys.executable, "-m", "streamlink", "--json", target["stream_url"]],
+                               capture_output=True, text=True, timeout=12, check=True)
+        metadata = json.loads(probe.stdout).get("metadata") or {}
+        return extract_youtube_video_id(str(metadata.get("id", "")))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
 
 
 class TwitchIRCListener(threading.Thread):
@@ -146,8 +153,8 @@ class TwitchIRCListener(threading.Thread):
                 self.sock.settimeout(15)
                 self.sock.connect((self.IRC_SERVER, self.IRC_PORT))
 
-                self.sock.sendall(f"CAP REQ :twitch.tv/tags twitch.tv/commands\r\n".encode("utf-8"))
-                self.sock.sendall(f"PASS oauth:none\r\n".encode("utf-8"))
+                self.sock.sendall("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n".encode("utf-8"))
+                self.sock.sendall("PASS oauth:none\r\n".encode("utf-8"))
                 self.sock.sendall(f"NICK {self.nick}\r\n".encode("utf-8"))
                 self.sock.sendall(f"USER {self.nick} 8 * :{self.nick}\r\n".encode("utf-8"))
                 self.sock.sendall(f"JOIN #{self.channel}\r\n".encode("utf-8"))
@@ -161,7 +168,7 @@ class TwitchIRCListener(threading.Thread):
                     try:
                         data = self.sock.recv(4096).decode("utf-8", errors="ignore")
                     except socket.timeout:
-                        self.sock.sendall(f"PING :tmi.twitch.tv\r\n".encode("utf-8"))
+                        self.sock.sendall("PING :tmi.twitch.tv\r\n".encode("utf-8"))
                         continue
                     if not data:
                         print("[Twitch IRC] Connection closed by server.")
@@ -233,8 +240,8 @@ class YouTubeChatListener(threading.Thread):
             import pytchat
 
             print(f"[YouTube Chat] Connecting to live chat for video: {self.video_id}...")
-            self.chat = pytchat.create(video_id=self.video_id)
-            print(f"[YouTube Chat] Connected! Listening to chat...")
+            self.chat = pytchat.create(video_id=self.video_id, interruptable=False)
+            print("[YouTube Chat] Connected! Listening to chat...")
             self.connected_event.set()
 
             while self.running and self.chat.is_alive():
@@ -298,7 +305,7 @@ class StreamRecorder:
         ]
 
         if self.target_info["platform"] == "twitch":
-            cmd += ["--twitch-disable-ads", "--twitch-low-latency"]
+            cmd += ["--twitch-low-latency"]
 
         return cmd
 
@@ -546,7 +553,7 @@ class ClipProcessor:
                     self._whisper_model = whisper.load_model(self.whisper_model_name)
                 transcription = self._whisper_model.transcribe(str(clip_path))
                 writer = get_writer("srt", str(srt_path.parent))
-                writer(transcription, clip_path.stem)
+                writer(transcription, str(clip_path))
             self.log(f"[Whisper] Subtitles written successfully: {srt_path.name}")
         except Exception as e:
             self.log(f"[Whisper Error] Transcription failed: {e}")
@@ -777,21 +784,14 @@ def main():
     )
 
     args = parser.parse_args()
-    target_info = resolve_stream_target(args.target)
-
-    # If YouTube target has no video_id yet (e.g. @Channel/live), probe streamlink for metadata
-    if target_info["platform"] == "youtube" and not target_info.get("youtube_video_id"):
-        print(f"[YouTube] Resolving live video ID for {target_info['stream_url']}...")
-        try:
-            probe = subprocess.run(["streamlink", "--json", target_info["stream_url"]], capture_output=True, text=True)
-            meta = json.loads(probe.stdout)
-            yt_id = meta.get("metadata", {}).get("id")
-            if yt_id:
-                target_info["youtube_video_id"] = yt_id
-                target_info["display_name"] = f"youtube_{yt_id}"
-                print(f"[YouTube] Found active live stream ID: {yt_id}")
-        except Exception:
-            pass
+    try:
+        target_info = resolve_stream_target(args.target)
+    except ValueError as error:
+        parser.error(str(error))
+    if target_info["platform"] == "kick":
+        parser.error("Kick supports manual recording in the web studio only.")
+    if target_info["platform"] == "youtube":
+        target_info["youtube_video_id"] = youtube_live_id(target_info)
 
     print("=" * 70)
     print("                    CLIP-WATCHER                    ")
@@ -799,7 +799,7 @@ def main():
     print(f" Platform         : {target_info['platform'].upper()}")
     print(f" Target Stream    : {target_info['stream_url']}")
     print(f" Spike Threshold  : >= {args.multiplier}x (median of last 3 min) AND >= {args.min_messages} messages")
-    print(f" Clip Parameters  : 20s before + 10s after, center-cropped 9:16")
+    print(" Clip Parameters  : 20s before + 10s after, center-cropped 9:16")
     print(f" Subtitles        : Whisper ({args.whisper_model}) -> .srt")
     print(f" Output Folders   : {args.rec_dir}/ (full stream), {args.clips_dir}/ (clips & srt)")
     print("=" * 70)
@@ -842,7 +842,7 @@ def main():
     time.sleep(5)
 
     if not recorder.is_alive():
-        print(f"\n[Notice] Stream appears offline or streamlink exited.")
+        print("\n[Notice] Stream appears offline or streamlink exited.")
         chat_listener.stop()
         recorder.stop()
         clip_processor.stop()

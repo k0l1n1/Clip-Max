@@ -34,7 +34,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, UploadFile, File, Form, Request, Response
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -49,9 +58,9 @@ from clip_watcher import (
     YouTubeChatListener,
     build_vertical_filter_complex,
     burn_clip_overlays,
-    extract_youtube_video_id,
     resolve_stream_target,
     trim_clip_file,
+    youtube_live_id,
 )
 
 app = FastAPI(title="clip-watcher Studio")
@@ -1027,60 +1036,58 @@ class CreatorSession:
                 "is_spike": False,
             })
 
-    def ensure_chat_listener(self):
-        if self.chat_listener and getattr(self.chat_listener, "running", False):
-            return
+    def stop_chat(self):
+        if self.chat_listener:
+            self.chat_listener.stop()
+        self.chat_listener = None
+        self.is_monitoring_chat = False
 
-        target_info = resolve_stream_target(self.handle or self.name)
-        self.platform = target_info["platform"]
-        self.stream_url = target_info["stream_url"]
-
-        if not self.detector:
-            self.detector = SpikeDetector(
-                min_messages=self.min_messages,
-                bucket_seconds=10,
-                window_minutes=3,
-                cooldown_seconds=self.cooldown,
-                multiplier=1.82,
-            )
-
+    def ensure_chat_listener(self, target_info: dict):
         if self.platform == "youtube":
-            yt_id = target_info.get("youtube_video_id")
-            if yt_id:
-                self.youtube_video_id = yt_id
-                self.chat_listener = YouTubeChatListener(video_id=yt_id)
-                self.chat_listener.start()
-                self.is_monitoring_chat = True
-                self.manager.add_log(f"[YouTube Chat] Connected to live chat ({yt_id}) for {self.name}.")
-            else:
-                self.manager.add_log(f"Selected {self.name}. YouTube live ID will resolve when video stream connects.")
+            video_id = target_info.get("youtube_video_id")
+            if not video_id:
+                return
+            self.youtube_video_id = video_id
+            self.chat_listener = YouTubeChatListener(video_id=video_id)
+        elif self.platform == "twitch":
+            self.chat_listener = TwitchIRCListener(channel=target_info["channel"])
         else:
-            channel = target_info.get("channel", self.name)
-            self.chat_listener = TwitchIRCListener(channel=channel)
-            self.chat_listener.start()
-            self.is_monitoring_chat = True
-            self.manager.add_log(f"[Twitch IRC] Connected to #{channel} chat for {self.name}.")
+            return
+        self.chat_listener.start()
+        self.is_monitoring_chat = True
+        self.manager.add_log(f"Starting {self.platform} chat for {self.name}.")
 
     def start(self, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur") -> tuple[bool, str]:
         if self.is_running and self.recorder and self.recorder.is_alive():
             return True, f"Recording already running for {self.name}"
-
-        self.ensure_chat_listener()
+        if self.platform == "upload":
+            return False, "Choose a stream to start recording."
+        if self.is_running:
+            self.stop()
         self.min_messages = min_messages
+        self.detector = SpikeDetector(min_messages=min_messages, cooldown_seconds=self.cooldown)
+        self.last_bucket_time = time.time()
+        self.current_live_count = 0
+        self._seed_buckets()
         self.quality = quality
         self.whisper_model = whisper_model
         self.layout = (layout or "blur").strip().lower()
 
-        target_info = resolve_stream_target(self.handle or self.name)
+        target_info = resolve_stream_target(self.handle or self.name, self.platform)
+        self.platform = target_info["platform"]
+        self.stream_url = target_info["stream_url"]
+        if self.platform == "youtube":
+            target_info["youtube_video_id"] = youtube_live_id(target_info)
+        target_info["display_name"] = self.name
         self.manager.add_log(f"▶️ Starting stream recording for {self.platform.upper()}: {self.stream_url} ({self.name})...")
 
         self.recorder = StreamRecorder(target_info=target_info, quality=self.quality, rec_dir=self.manager.rec_dir)
         started = self.recorder.start()
         if not started:
             self.is_running = False
-            self.manager.add_log(f"Notice: Video stream appears offline for {self.name}, but chat velocity is active.")
-            return True, f"Chat velocity active for {self.name} (stream offline)."
+            return False, "Streamlink could not start. Check your installation."
 
+        self.ensure_chat_listener(target_info)
         self.clip_processor = ClipProcessor(
             rec_path=self.recorder.rec_path,
             streamer_name=self.name,
@@ -1092,7 +1099,8 @@ class CreatorSession:
         )
         self.is_running = True
         self.started_at = time.time()
-        return True, f"Started recording stream & tracking chat for {self.name}"
+        note = "" if self.is_monitoring_chat else " Manual clips only. Live chat is unavailable."
+        return True, f"Starting recording for {self.name}.{note}"
 
     def stop(self) -> tuple[bool, str]:
         if not self.is_running:
@@ -1104,7 +1112,9 @@ class CreatorSession:
             self.recorder.stop()
         if self.clip_processor:
             self.clip_processor.stop()
-        self.manager.add_log(f"Stream recorder stopped for {self.name}. Chat velocity remains active.")
+        self.stop_chat()
+        self.custom_rec_active = False
+        self.manager.add_log(f"Stopped recording and chat for {self.name}.")
         return True, f"Stream recorder stopped for {self.name}."
 
     def manual_clip(self) -> tuple[bool, str]:
@@ -1221,6 +1231,10 @@ class CreatorSession:
             self.manager.add_log(f"[Custom Recording Error] {e}")
 
     def tick(self, now: float):
+        if self.is_running and self.recorder and not self.recorder.is_alive():
+            self.stop()
+            self.manager.add_log(f"Recording ended for {self.name}. Check whether the stream is live.")
+            return
         elapsed_in_bucket = now - self.last_bucket_time
         if self.chat_listener and hasattr(self.chat_listener, "get_messages_in_interval"):
             current_msgs = self.chat_listener.get_messages_in_interval(self.last_bucket_time, now)
@@ -1270,7 +1284,6 @@ class WatcherManager:
         self.lock = threading.RLock()
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
-        self.live_status = {}
         self.last_active_at = time.time()
         self._ai_titled_stems = set()
         self.creators = self._load_creators()
@@ -1284,7 +1297,6 @@ class WatcherManager:
         if self.creators:
             first_c = next(iter(self.creators.keys()))
             self.active_creator = first_c
-            self.sessions[first_c.lower()].ensure_chat_listener()
 
         # Background thread for chat velocity ticking across all active sessions
         self.velocity_thread_running = True
@@ -1302,7 +1314,8 @@ class WatcherManager:
             for session in sessions_list:
                 try:
                     if session.is_monitoring_chat or session.is_running:
-                        session.tick(now)
+                        with self.lock:
+                            session.tick(now)
                 except Exception as e:
                     print(f"[Velocity Loop Error] {session.name}: {e}")
 
@@ -1313,10 +1326,14 @@ class WatcherManager:
             s = self.sessions.get(key)
             if s and s.is_running and s.recorder and s.recorder.is_alive():
                 return True
+        if not s or platform != "twitch":
+            return False
+        try:
+            channel = resolve_stream_target(s.handle, platform)["channel"]
+        except (ValueError, KeyError):
+            return False
         with _SHARED_LIVE_LOCK:
-            if key in _SHARED_LIVE_STATUS:
-                return _SHARED_LIVE_STATUS[key]
-        return self.live_status.get(key, False)
+            return _SHARED_LIVE_STATUS.get(channel, False)
 
     def _load_creators(self) -> dict:
         """Loads this user's creators from the SQLite database (seeding defaults on first sign-up)."""
@@ -1364,6 +1381,16 @@ class WatcherManager:
             except ValueError as e:
                 return False, str(e)
 
+            if clean_name.lower() in self.sessions:
+                return False, "A creator with this name already exists."
+            if platform != "upload":
+                try:
+                    info = resolve_stream_target(handle, platform)
+                except ValueError as exc:
+                    return False, str(exc)
+                platform = info["platform"]
+                handle = info["stream_url"]
+
             creator_folder = (self.clips_dir / clean_name).resolve()
             if self.clips_dir.resolve() not in creator_folder.parents:
                 return False, "Invalid creator folder path."
@@ -1402,6 +1429,8 @@ class WatcherManager:
                 del self.sessions[clean_name.lower()]
 
             del self.creators[clean_name]
+            if self.active_creator == clean_name:
+                self.active_creator = next(iter(self.creators), "")
             self._save_creators()
 
             if delete_clips:
@@ -1546,91 +1575,61 @@ class WatcherManager:
         with self.lock:
             self.log_messages.append(f"[{now_str}] {text}")
 
-    def get_session(self, name_or_target: str) -> CreatorSession:
+    def get_session(self, target: str) -> CreatorSession:
+        """Only an explicit start may create a new profile."""
+        direct = self.sessions.get(target.strip().lower())
+        if direct:
+            return direct
+        info = resolve_stream_target(target)
+        name = _sanitize_creator_name(info["display_name"])
+        for session in self.sessions.values():
+            if session.platform == "upload":
+                continue
+            try:
+                saved = resolve_stream_target(session.handle, session.platform)
+            except ValueError:
+                continue
+            if saved["stream_url"] == info["stream_url"]:
+                return session
+        if name.lower() in self.sessions:
+            name = f"{info['platform']}_{name}"[:40]
+        success, message = self.add_creator(name, info["stream_url"], info["platform"])
+        if not success:
+            raise ValueError(message)
+        return self.sessions[name.lower()]
+
+    def set_active_creator(self, name: str):
         with self.lock:
-            key = name_or_target.lower().strip()
-            if key in self.sessions:
-                return self.sessions[key]
-
-            for c_name, c_info in self.creators.items():
-                if c_name.lower() == key or c_info.get("handle", "").lower() == key or key in c_info.get("handle", "").lower():
-                    if c_name.lower() not in self.sessions:
-                        self.sessions[c_name.lower()] = CreatorSession(c_name, c_info, self)
-                    return self.sessions[c_name.lower()]
-
-            target_info = resolve_stream_target(name_or_target)
-            disp_name = target_info["display_name"]
-            if disp_name.lower() not in self.sessions:
-                info = {
-                    "name": disp_name,
-                    "platform": target_info["platform"],
-                    "handle": target_info["stream_url"],
-                    "avatar": f"https://unavatar.io/twitch/{disp_name}" if target_info["platform"] == "twitch" else "/static/avatars/ishowspeed.png",
-                }
-                self.creators[disp_name] = info
-                self._save_creators()
-                self.sessions[disp_name.lower()] = CreatorSession(disp_name, info, self)
-            return self.sessions[disp_name.lower()]
-
-    def set_active_creator(self, name_or_target: str):
-        with self.lock:
-            session = self.get_session(name_or_target)
+            session = self.sessions.get(name.strip().lower())
+            if not session:
+                return False, "Creator not found."
             self.active_creator = session.name
-            session.ensure_chat_listener()
-            return True, f"Now monitoring chat for {session.name}"
+            return True, f"Selected {session.name}"
 
-    def start(self, target: str, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur"):
+    def start(self, target: str, **options):
         with self.lock:
-            session = self.get_session(target)
-            self.active_creator = session.name
-            return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model, layout=layout)
-
-    def stop(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
+            try:
                 session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-            return session.stop()
+                success, message = session.start(**options)
+            except ValueError as error:
+                return False, str(error), None
+            if success:
+                self.active_creator = session.name
+            return success, message, dict(session.info, youtube_video_id=session.youtube_video_id)
 
-    def manual_clip(self, target: Optional[str] = None):
+    def control(self, action: str, target: Optional[str]):
         with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-            return session.manual_clip()
-
-    def start_custom_record(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-            return session.start_custom_record()
-
-    def stop_custom_record(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-            return session.stop_custom_record()
+            session = self.sessions.get((target or self.active_creator or "").strip().lower())
+            if not session:
+                return False, "Select an existing creator."
+            return getattr(session, action)()
 
     def get_status(self):
         now = time.time()
         self.last_active_at = now
         _touch_ui_activity(now)
         with self.lock:
-            active_session = self.get_session(self.active_creator) if self.active_creator else None
+            active_session = self.sessions.get((self.active_creator or "").lower())
             recording_sessions = [s for s in self.sessions.values() if s.is_running and s.recorder and s.recorder.is_alive()]
             recording_names = [s.name for s in recording_sessions]
 
@@ -1725,6 +1724,8 @@ class WatcherManager:
                     "is_active": is_active,
                     "is_live": is_live,
                     "is_recording": c_is_recording,
+                    "elapsed_seconds": int(s.get_elapsed()) if s else 0,
+                    "youtube_video_id": s.youtube_video_id if s else None,
                     "is_custom_recording": c_is_custom_recording,
                     "custom_rec_elapsed": c_custom_rec_elapsed,
                 })
@@ -1848,7 +1849,7 @@ def _shared_live_checker_loop():
             url = f"https://decapi.me/twitch/uptime/{c_name}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             res = urllib.request.urlopen(req, timeout=3.0).read().decode().strip().lower()
-            if "offline" not in res and "not found" not in res and len(res) > 3:
+            if re.search(r"\d+\s+(?:days?|hours?|minutes?|seconds?)\b", res):
                 return key, True
         except Exception:
             pass
@@ -1869,15 +1870,16 @@ def _shared_live_checker_loop():
             for mgr in managers:
                 with mgr.lock:
                     for c_name, info in mgr.creators.items():
-                        key = c_name.lower()
-                        s = mgr.sessions.get(key)
-                        if s and s.is_running and s.recorder and s.recorder.is_alive():
-                            recording_keys.add(key)
-                        plat = (info.get("platform") or "twitch").lower()
-                        if plat == "twitch" or ("youtube" not in key and "mrbeast" not in key):
-                            unique_creators.setdefault(key, c_name)
-                        else:
-                            unique_creators.setdefault(key, "")
+                        if info.get("platform") != "twitch":
+                            continue
+                        try:
+                            channel = resolve_stream_target(info["handle"], "twitch")["channel"]
+                        except (ValueError, KeyError):
+                            continue
+                        unique_creators[channel] = channel
+                        session = mgr.sessions.get(c_name.lower())
+                        if session and session.is_running:
+                            recording_keys.add(channel)
 
             if idle_seconds > 120 and not recording_keys:
                 time.sleep(15)
@@ -1894,10 +1896,6 @@ def _shared_live_checker_loop():
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(to_check))) as executor:
                     for key, is_live in executor.map(check_twitch_creator, to_check):
                         results[key] = is_live
-
-            for key, c_name in unique_creators.items():
-                if not c_name and key not in results:
-                    results[key] = False
 
             if results:
                 with _SHARED_LIVE_LOCK:
@@ -2241,7 +2239,7 @@ Layout = Literal["blur", "split"]
 class StartRequest(BaseModel):
     target: str = Field(min_length=1, max_length=2048)
     min_messages: int = Field(default=5, ge=1, le=100)
-    quality: str = "720p60,best"
+    quality: str = Field(default="720p60,best", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_,.-]{0,99}$")
     whisper_model: WhisperModel = "tiny"
     layout: Layout = "blur"
 
@@ -2260,7 +2258,7 @@ class AddCreatorRequest(BaseModel):
 def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
     _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
     manager = get_user_manager(user["id"])
-    success, msg = manager.start(
+    success, msg, creator = manager.start(
         target=req.target,
         min_messages=req.min_messages,
         quality=req.quality,
@@ -2269,69 +2267,41 @@ def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
     )
     if not success:
         raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+    return {"status": "ok", "message": msg, "creator": creator}
+
+
+class RecordingControl(BaseModel):
+    target: str | None = None
+
+
+def _control(action: str, req: RecordingControl | None, user: dict):
+    if action in ("manual_clip", "start_custom_record"):
+        _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
+    success, message = manager.control(action, req.target if req else None)
+    if not success:
+        raise HTTPException(status_code=400, detail=message)
+    return {"status": "ok", "message": message}
 
 
 @app.post("/api/stop")
-async def api_stop(request: Request, user: dict = Depends(get_current_user)):
-    manager = get_user_manager(user["id"])
-    target = None
-    try:
-        body = await request.json()
-        target = body.get("target")
-    except Exception:
-        pass
-    success, msg = manager.stop(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_stop(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("stop", req, user)
 
 
 @app.post("/api/clip-now")
-async def api_clip_now(request: Request, user: dict = Depends(get_current_user)):
-    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
-    manager = get_user_manager(user["id"])
-    target = None
-    try:
-        body = await request.json()
-        target = body.get("target")
-    except Exception:
-        pass
-    success, msg = manager.manual_clip(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_clip_now(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("manual_clip", req, user)
 
 
 @app.post("/api/custom-record/start")
-async def api_custom_record_start(request: Request, user: dict = Depends(get_current_user)):
-    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
-    manager = get_user_manager(user["id"])
-    target = None
-    try:
-        body = await request.json()
-        target = body.get("target")
-    except Exception:
-        pass
-    success, msg = manager.start_custom_record(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_custom_record_start(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("start_custom_record", req, user)
 
 
 @app.post("/api/custom-record/stop")
-async def api_custom_record_stop(request: Request, user: dict = Depends(get_current_user)):
-    manager = get_user_manager(user["id"])
-    target = None
-    try:
-        body = await request.json()
-        target = body.get("target")
-    except Exception:
-        pass
-    success, msg = manager.stop_custom_record(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_custom_record_stop(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("stop_custom_record", req, user)
 
 
 @app.post("/api/upload-video")
@@ -2465,7 +2435,9 @@ async def api_upload_video(
 def api_select_creator(req: SelectCreatorRequest, user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
     success, msg = manager.set_active_creator(req.name)
-    return {"status": "ok" if success else "error", "message": msg}
+    if not success:
+        raise HTTPException(status_code=404, detail=msg)
+    return {"status": "ok", "message": msg}
 
 
 @app.post("/api/creators")

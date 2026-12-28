@@ -8,16 +8,14 @@ Test suite for clip-watcher components:
 5. End-to-end clip generation on synthetic media.
 """
 
-import os
-import tempfile
 import subprocess
-import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
 # Import clip_watcher modules
-from clip_watcher import SpikeDetector, TwitchIRCListener, ClipProcessor, StreamRecorder
+from clip_watcher import ClipProcessor, SpikeDetector, TwitchIRCListener
 
 
 class TestSpikeDetector(unittest.TestCase):
