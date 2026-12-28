@@ -78,6 +78,7 @@ def test_trash_restore_keeps_video_and_sidecars_together(studio):
 
 def test_trim_and_export_with_quoted_titles(tmp_path):
     import subprocess
+
     from clip_watcher import burn_clip_overlays, trim_clip_file
 
     source = tmp_path / "Sam's clip.mp4"
@@ -96,3 +97,30 @@ def test_trim_and_export_with_quoted_titles(tmp_path):
     invalid = tmp_path / "empty.mp4"
     assert not trim_clip_file(source, invalid, 4, 5)[0]
     assert not invalid.exists()
+
+
+def test_removing_last_creator_survives_restart(studio):
+    for name in list(studio.creators):
+        assert studio.remove_creator(name)[0]
+    assert server.WatcherManager(studio.user_id).creators == {}
+
+
+def test_status_reads_settings_once(studio, monkeypatch):
+    read = Mock(wraps=server.load_settings)
+    monkeypatch.setattr(server, "load_settings", read)
+    studio.get_status()
+    read.assert_called_once_with(studio.user_id)
+
+
+def test_manual_cuts_and_pending_spikes_drain_on_stop(tmp_path, monkeypatch):
+    from clip_watcher import ClipProcessor
+
+    processor = ClipProcessor(tmp_path / "source.mp4", "tester", tmp_path, enable_whisper=False)
+    tasks = []
+    monkeypatch.setattr(processor, "_cut_and_transcribe", tasks.append)
+    processor.schedule_clip(25, trigger_wall_time=10**10)
+    processor.schedule_recent(47)
+    processor.stop()
+    processor.worker_thread.join(timeout=3)
+    assert not processor.worker_thread.is_alive()
+    assert [(t["start_time"], t["duration"]) for t in tasks] == [(5, 30), (17, 30)]

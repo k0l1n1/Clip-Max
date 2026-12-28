@@ -86,7 +86,6 @@ RECORDINGS_BASE_DIR = (WORKSPACE_DIR.parent / "Recordings").resolve()
 REC_DIR = RECORDINGS_BASE_DIR / "rec"
 CLIPS_DIR = RECORDINGS_BASE_DIR / "clips"
 STATIC_DIR = WORKSPACE_DIR / "static"
-CREATORS_FILE = WORKSPACE_DIR / "creators.json"
 SETTINGS_FILE = WORKSPACE_DIR / "settings.json"
 DB_PATH = WORKSPACE_DIR / "clipmax.db"
 SESSION_COOKIE_NAME = "clipmax_session"
@@ -142,6 +141,11 @@ def init_db():
                 avatar TEXT NOT NULL,
                 UNIQUE(user_id, name),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS initialized_creators (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id)
             )
         """)
         conn.execute("""
@@ -1126,10 +1130,8 @@ class CreatorSession:
         if stream_time < 3:
             return False, "Stream has just connected. Please allow ~5 seconds for the video buffer."
 
-        spike_center = max(0.0, stream_time - 5.0)
-        self.manager.add_log(f"[Manual Clip] Triggered for {self.name} at {stream_time:.1f}s. Cutting 30s 9:16 vertical video...")
-        self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
-        return True, f"Manual clip scheduled for {self.name}! 9:16 vertical render will be ready in ~12s."
+        self.clip_processor.schedule_recent(stream_time)
+        return True, f"Queued the last {min(30, int(stream_time))} seconds for {self.name}."
 
     def get_elapsed(self) -> float:
         if self.recorder and self.is_running and self.recorder.is_alive():
@@ -1164,7 +1166,10 @@ class CreatorSession:
         self.custom_rec_active = False
         start_t = self.custom_rec_start_stream_time
         end_t = self.get_elapsed()
-        dur = max(3.0, end_t - start_t)
+        dur = end_t - start_t
+        if dur < 0.5:
+            self.custom_rec_active = True
+            return False, "Record at least half a second before saving."
         source = self.recorder.rec_path
         processor = self.clip_processor
 
@@ -1221,6 +1226,9 @@ class CreatorSession:
                 return "Segment saved without captions."
 
     def tick(self, now: float):
+        if self.chat_listener and not self.chat_listener.is_alive():
+            self.stop_chat()
+            self.manager.add_log(f"Chat ended for {self.name}. Manual clipping remains available.")
         if self.is_running and self.recorder and not self.recorder.is_alive():
             self.stop()
             self.manager.add_log(f"Recording ended for {self.name}. Check whether the stream is live.")
@@ -1346,7 +1354,10 @@ class WatcherManager:
                     "handle": r["handle"],
                     "avatar": r["avatar"],
                 }
-            if not loaded:
+            first_use = conn.execute(
+                "INSERT OR IGNORE INTO initialized_creators(user_id) VALUES (?)", (self.user_id,)
+            ).rowcount
+            if not loaded and first_use:
                 for c in default_creators.values():
                     conn.execute(
                         "INSERT OR IGNORE INTO creators (user_id, name, platform, handle, avatar) VALUES (?, ?, ?, ?, ?)",
@@ -1406,7 +1417,7 @@ class WatcherManager:
             self.add_log(f"Added creator '{clean_name}' (clips/{clean_name}/)")
             return True, f"Creator '{clean_name}' added successfully."
 
-    def remove_creator(self, name: str, delete_clips: bool = False):
+    def remove_creator(self, name: str):
         with self.lock:
             clean_name = name.strip()
             if clean_name not in self.creators:
@@ -1422,11 +1433,6 @@ class WatcherManager:
             if self.active_creator == clean_name:
                 self.active_creator = next(iter(self.creators), "")
             self._save_creators()
-
-            if delete_clips:
-                creator_folder = self.clips_dir / clean_name
-                if creator_folder.exists() and creator_folder.is_dir():
-                    shutil.rmtree(creator_folder, ignore_errors=True)
 
             self.add_log(f"[Creator] Removed creator '{clean_name}'.")
             return True, f"Creator '{clean_name}' removed successfully."
@@ -1762,6 +1768,15 @@ class WatcherManager:
                 "is_live": True,
             }
             full_buckets = chart_buckets + [cur_entry]
+            settings = load_settings(self.user_id)
+            provider = settings["provider"]
+            label = {
+                "builtin": "On-device titles",
+                "ollama": f"Local ({settings['local_model']})",
+                "openai_compat": f"AI ({settings['model']})",
+            }.get(provider, "Configure AI")
+            if provider == "gemini" and settings["gemini_api_key"]:
+                label = f"Gemini ({settings['gemini_model'].removeprefix('gemini-')})"
 
             return {
                 "is_running": is_running,
@@ -1774,23 +1789,11 @@ class WatcherManager:
                 "min_messages": min_messages,
                 "quality": quality,
                 "whisper_model": whisper_model,
-                "ai_provider": load_settings(self.user_id).get("provider", "builtin"),
-                "ai_active_label": (
-                    f"Gemini ({(load_settings(self.user_id).get('gemini_model') or '1.5-flash').replace('gemini-', '')})"
-                    if (load_settings(self.user_id).get("provider") == "gemini" and load_settings(self.user_id).get("gemini_api_key"))
-                    else (
-                        f"Local ({load_settings(self.user_id).get('local_model', 'gemma2:9b')})"
-                        if load_settings(self.user_id).get("provider") == "ollama"
-                        else (
-                            f"AI ({load_settings(self.user_id).get('model', 'OpenAI')})"
-                            if load_settings(self.user_id).get("provider") == "openai_compat"
-                            else ("Built-in Heuristics" if load_settings(self.user_id).get("provider") == "builtin" else "Configure AI")
-                        )
-                    )
-                ),
-                "gemini_configured": bool(load_settings(self.user_id).get("gemini_api_key")),
-                "gemini_model": load_settings(self.user_id).get("gemini_model", "gemini-1.5-flash"),
-                "local_model": load_settings(self.user_id).get("local_model", "gemma2:9b"),
+                "ai_provider": provider,
+                "ai_active_label": label,
+                "gemini_configured": bool(settings["gemini_api_key"]),
+                "gemini_model": settings["gemini_model"],
+                "local_model": settings["local_model"],
                 "elapsed_seconds": int(elapsed),
                 "bucket_history": full_buckets,
                 "current_live_count": current_live_count,
@@ -1984,7 +1987,7 @@ def run_storage_cleanup(
         if not rdir.exists():
             continue
         for f in list(rdir.iterdir()):
-            if f.is_file():
+            if f.is_file() and f.suffix.lower() == ".mp4":
                 try:
                     if f.resolve() in active_paths:
                         continue
@@ -2332,7 +2335,9 @@ async def api_upload_video(
         timestamp += "_" + secrets.token_hex(5)
         stem = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(raw_filename).stem).strip(".")[:100]
         safe_filename = (stem or "video") + ext
-        temp_input = manager.rec_dir / f"upload_{timestamp}_{safe_filename}"
+        staging_dir = manager.rec_dir / "_processing"
+        staging_dir.mkdir(exist_ok=True)
+        temp_input = staging_dir / f"upload_{timestamp}_{safe_filename}"
 
         total_bytes = 0
         try:
@@ -2352,7 +2357,7 @@ async def api_upload_video(
 
         base_stem = safe_filename.rsplit(".", 1)[0]
         out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
-        staging = manager.rec_dir / f"encoding_{timestamp}.mp4"
+        staging = staging_dir / f"encoding_{timestamp}.mp4"
         out_clip_path = target_dir / out_clip_name
         out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
@@ -2787,7 +2792,7 @@ def api_get_ai_settings(user: dict = Depends(get_current_user)):
     raw_api_key = settings.get("api_key", "").strip()
     masked = _mask_secret(raw_key)
     host = settings.get("local_host", "http://127.0.0.1:11434")
-    installed_ollama_models = get_ollama_models(host)
+    installed_ollama_models = get_ollama_models(host) if settings["provider"] == "ollama" else []
 
     universal_link = settings.get("universal_link", "")
     if not universal_link:

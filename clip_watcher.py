@@ -282,7 +282,7 @@ class StreamRecorder:
         self.quality = quality
         self.rec_dir = rec_dir if rec_dir is not None else DEFAULT_REC_DIR
         self.rec_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self.rec_path = self.rec_dir / f"{self.display_name}_{timestamp}.mp4"
         self.process = None
         self.start_time = None
@@ -449,7 +449,7 @@ class ClipProcessor:
         self.on_log = on_log
         self.layout = (layout or "blur").strip().lower()
         self.work_queue = queue.Queue()
-        self.running = True
+        self.stopping = threading.Event()
         self.worker_thread = threading.Thread(target=self._worker, daemon=True, name="ClipProcessorWorker")
         self.worker_thread.start()
         self._whisper_model = None
@@ -468,10 +468,20 @@ class ClipProcessor:
         end_time = spike_stream_time + 10.0
         duration = end_time - start_time
         ready_wall_time = trigger_wall_time + 12.0
+        self._enqueue(start_time, duration, spike_stream_time, ready_wall_time)
+
+    def schedule_recent(self, stream_time: float):
+        """Manual cuts end at the click, independently of spike lookahead."""
+        duration = min(30.0, stream_time)
+        self._enqueue(stream_time - duration, duration, stream_time, time.time())
+
+    def _enqueue(self, start_time, duration, spike_stream_time, ready_wall_time):
+        if self.stopping.is_set():
+            return
         self.clip_counter += 1
         clip_id = self.clip_counter
 
-        self.log(f"[Queue] Scheduled Clip #{clip_id} from {start_time:.1f}s to {end_time:.1f}s (duration: {duration:.1f}s)")
+        self.log(f"[Queue] Scheduled Clip #{clip_id} from {start_time:.1f}s to {start_time + duration:.1f}s (duration: {duration:.1f}s)")
         self.work_queue.put({
             "clip_id": clip_id,
             "start_time": start_time,
@@ -481,22 +491,15 @@ class ClipProcessor:
         })
 
     def _worker(self):
-        while self.running:
+        while True:
+            task = self.work_queue.get()
             try:
-                task = self.work_queue.get(timeout=1.0)
-            except queue.Empty:
-                continue
-
-            now = time.time()
-            wait_needed = task["ready_wall_time"] - now
-            if wait_needed > 0:
-                print(f"[Clip #{task['clip_id']}] Waiting {wait_needed:.1f}s for recording buffer...")
-                time.sleep(wait_needed)
-
-            try:
+                if task is None:
+                    return
+                self.stopping.wait(max(0, task["ready_wall_time"] - time.time()))
                 self._cut_and_transcribe(task)
-            except Exception as e:
-                print(f"[Clip #{task['clip_id']}] Error: {e}")
+            except Exception as error:
+                self.log(f"Clip processing failed: {error}")
             finally:
                 self.work_queue.task_done()
 
@@ -559,7 +562,9 @@ class ClipProcessor:
             self.log(f"[Whisper Error] Transcription failed: {e}")
 
     def stop(self):
-        self.running = False
+        if not self.stopping.is_set():
+            self.stopping.set()
+            self.work_queue.put(None)
 
 
 def _render_video(cmd: list[str], output_path: Path, cwd=None) -> tuple[bool, str]:
