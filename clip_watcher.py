@@ -28,6 +28,8 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -529,12 +531,10 @@ class ClipProcessor:
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
-            str(out_clip_path),
         ]
-
-        result = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode != 0:
-            self.log(f"[FFmpeg Error] Clip #{clip_id} failed: {result.stderr[-400:]}")
+        ok, message = _render_video(ffmpeg_cmd, out_clip_path)
+        if not ok:
+            self.log(f"[FFmpeg Error] Clip #{clip_id} failed: {message}")
             return
 
         self.log(f"[FFmpeg] 9:16 Clip #{clip_id} generated: {out_clip_path.name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
@@ -562,14 +562,25 @@ class ClipProcessor:
         self.running = False
 
 
-def _escape_drawtext(text: str) -> str:
-    return (
-        (text or "")
-        .replace("\\", "\\\\")
-        .replace(":", "\\:")
-        .replace("'", "\\'")
-        .replace("%", "\\%")
-    )
+def _render_video(cmd: list[str], output_path: Path, cwd=None) -> tuple[bool, str]:
+    """Publish a finished file only after FFmpeg writes a playable video stream."""
+    with tempfile.TemporaryDirectory(dir=output_path.parent) as staging:
+        video = (Path(staging) / "render.mp4").resolve()
+        try:
+            subprocess.run([*cmd, str(video)], cwd=cwd, capture_output=True, check=True)
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width", "-of", "csv=p=0", str(video)],
+                check=True, capture_output=True, timeout=10,
+            )
+            if not probe.stdout.strip():
+                return False, "No video frames in the selected range."
+            video.replace(output_path)
+        except subprocess.CalledProcessError as error:
+            return False, "Video processing failed. " + error.stderr.decode(errors="replace")[-300:]
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return False, f"Could not save the video. {error}"
+    return True, "Video saved."
 
 
 def burn_clip_overlays(
@@ -587,55 +598,31 @@ def burn_clip_overlays(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    font_opt = ""
-    fonts_dir_opt = ""
-    for candidate in (
-        Path("C:/Windows/Fonts/arialbd.ttf"),
-        Path("C:/Windows/Fonts/arial.ttf"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-    ):
-        if candidate.exists():
-            escaped_font = str(candidate).replace("\\", "/").replace(":", "\\:")
-            escaped_dir = str(candidate.parent).replace("\\", "/").replace(":", "\\:")
-            font_opt = f"fontfile='{escaped_font}':"
-            fonts_dir_opt = f":fontsdir='{escaped_dir}'"
-            break
-
-    vf_parts = []
-    clean_headline = (headline or "").strip()[:70]
-    if clean_headline:
-        safe_text = _escape_drawtext(clean_headline)
-        vf_parts.append(
-            f"drawtext={font_opt}text='{safe_text}':fontcolor=black:fontsize=36:"
-            f"box=1:boxcolor=white@0.95:boxborderw=18:x=(w-text_w)/2:y=h*0.10"
-        )
-
-    use_srt = bool(srt_path and srt_path.exists() and srt_path.stat().st_size > 0)
-    run_cwd = str(srt_path.parent) if use_srt else str(mp4_path.parent)
-    if use_srt:
-        vf_parts.append(
-            f"subtitles={srt_path.name}{fonts_dir_opt}:force_style='"
-            "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
-            "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
-        )
-
-    if not vf_parts:
-        shutil.copy2(str(mp4_path), str(output_path))
-        return True, "Exported clip."
-
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", str(mp4_path.resolve()),
-        "-vf", ",".join(vf_parts),
-        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-        "-c:a", "copy",
-        "-movflags", "+faststart",
-        str(output_path.resolve()),
-    ]
-    res = subprocess.run(cmd, cwd=run_cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if res.returncode != 0 or not output_path.exists():
-        return False, f"FFmpeg burn error: {res.stderr[-300:]}"
-    return True, "Exported clip with burned-in captions & headline."
+    # Keep arbitrary title text and media filenames out of FFmpeg filter syntax.
+    with tempfile.TemporaryDirectory() as folder:
+        filters = []
+        if headline.strip():
+            lines = textwrap.fill(" ".join(headline.split())[:90], width=32)
+            (Path(folder) / "title.txt").write_text(lines, encoding="utf-8")
+            filters.append(
+                "drawtext=textfile=title.txt:expansion=none:fontcolor=black:fontsize=w/32:"
+                "box=1:boxcolor=white@0.95:boxborderw=12:x=(w-text_w)/2:y=h*0.10"
+            )
+        if srt_path and srt_path.is_file() and srt_path.stat().st_size:
+            shutil.copyfile(srt_path, Path(folder) / "captions.srt")
+            filters.append(
+                "subtitles=captions.srt:force_style='FontName=Arial,FontSize=20,"
+                "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,"
+                "Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
+            )
+        if not filters:
+            shutil.copy2(mp4_path, output_path)
+            return True, "Exported clip."
+        return _render_video([
+            "ffmpeg", "-y", "-i", str(mp4_path.resolve()), "-vf", ",".join(filters),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-c:a", "copy",
+            "-movflags", "+faststart",
+        ], output_path, cwd=folder)
 
 
 def _srt_ts_to_seconds(ts: str) -> float | None:
@@ -716,11 +703,10 @@ def trim_clip_file(
         "-c:v", "libx264", "-preset", "fast", "-crf", "22",
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",
-        str(output_path.resolve()),
     ]
-    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if res.returncode != 0 or not output_path.exists():
-        return False, f"FFmpeg trim error: {res.stderr[-300:]}"
+    ok, message = _render_video(cmd, output_path)
+    if not ok:
+        return False, message
 
     if srt_path and srt_path.exists() and out_srt_path:
         try:

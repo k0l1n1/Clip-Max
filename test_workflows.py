@@ -58,3 +58,41 @@ def test_creator_alias_owns_its_recording(studio):
     assert not studio.add_creator("my channel", "bar", "twitch")[0]
     assert studio.start("twitch.tv/foo")[0]
     assert server.StreamRecorder.call_args.kwargs["target_info"]["display_name"] == "My channel"
+
+
+def test_trash_restore_keeps_video_and_sidecars_together(studio):
+    folder = studio.clips_dir / "example"
+    folder.mkdir()
+    original = folder / "video.mp4"
+    for suffix in (".mp4", ".title", ".srt"):
+        original.with_suffix(suffix).write_text("original")
+    assert not studio.delete_clip("example")[0]
+    assert studio.delete_clip("example/video.mp4")[0]
+    original.write_text("replacement")
+    assert studio.restore_from_trash(studio.list_trash()[0]["trash_id"])[0]
+    restored = next(folder.glob("restored_*.mp4"))
+    assert original.read_text() == "replacement"
+    for suffix in (".mp4", ".title", ".srt"):
+        assert restored.with_suffix(suffix).read_text() == "original"
+
+
+def test_trim_and_export_with_quoted_titles(tmp_path):
+    import subprocess
+    from clip_watcher import burn_clip_overlays, trim_clip_file
+
+    source = tmp_path / "Sam's clip.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "color=blue:s=360x640:r=5", "-t", "2", str(source)], check=True)
+    captions = source.with_suffix(".srt")
+    captions.write_text("1\n00:00:00,600 --> 00:00:01,200\nHello!\n")
+    trimmed = tmp_path / "trimmed.mp4"
+    shifted = trimmed.with_suffix(".srt")
+    assert trim_clip_file(source, trimmed, 0.5, 1.5, captions, shifted)[0]
+    assert "00:00:00,100 --> 00:00:00,700" in shifted.read_text()
+    output = tmp_path / "export.mp4"
+    ok, msg = burn_clip_overlays(trimmed, output, shifted, "Sam's best: 100% [live]")
+    assert ok, msg
+    assert output.stat().st_size > 0
+    invalid = tmp_path / "empty.mp4"
+    assert not trim_clip_file(source, invalid, 4, 5)[0]
+    assert not invalid.exists()

@@ -26,10 +26,10 @@ def test_anonymous_workspace_is_not_first_account(client):
 
 def test_clip_editor_accepts_only_owned_video_files(tmp_path):
     root = tmp_path / "user_1"
-    root.mkdir()
-    clip = root / "example.mp4"
+    (root / "creator").mkdir(parents=True)
+    clip = root / "creator" / "example.mp4"
     clip.touch()
-    assert server._resolve_clip(root, 1, "/clips/user_1/example.mp4") == clip
+    assert server._resolve_clip(root, 1, "/clips/user_1/creator/example.mp4") == clip
     note = root / "notes.txt"
     note.touch()
     for item in (note, root):

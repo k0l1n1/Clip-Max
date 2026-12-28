@@ -56,6 +56,7 @@ from clip_watcher import (
     StreamRecorder,
     TwitchIRCListener,
     YouTubeChatListener,
+    _render_video,
     build_vertical_filter_complex,
     burn_clip_overlays,
     resolve_stream_target,
@@ -1164,31 +1165,25 @@ class CreatorSession:
         start_t = self.custom_rec_start_stream_time
         end_t = self.get_elapsed()
         dur = max(3.0, end_t - start_t)
-        now_wall = time.time()
+        source = self.recorder.rec_path
+        processor = self.clip_processor
 
         self.manager.add_log(f"⏹️ [{self.name}] Custom Video Recording STOPPED (Point B marked, duration: {dur:.1f}s). Video is saving in background...")
 
         submit_media_job(
             self.manager.user_id,
             f"Segment: {self.name} ({int(dur)}s)",
-            lambda cb: self._process_custom_recording(start_t, end_t, dur, now_wall, progress_cb=cb),
+            lambda cb: self._process_custom_recording(source, processor, start_t, dur, cb),
         )
 
         return True, f"Custom video segment ({int(dur)}s) queued! Processing and subtitles are generating in background."
 
-    def _process_custom_recording(self, start_t: float, end_t: float, duration: float, wall_t: float, progress_cb=None):
-        if progress_cb:
-            progress_cb(20, "Waiting for stream buffer...")
+    def _process_custom_recording(self, rec_path: Path, processor: ClipProcessor, start_t: float, duration: float, progress_cb):
+        progress_cb(20, "Waiting for stream buffer...")
         time.sleep(4.0)
-
-        if not self.recorder or not self.recorder.rec_path or not self.recorder.rec_path.exists():
-            self.manager.add_log(f"[Custom Rec Error] Recording source for {self.name} not found.")
-            if progress_cb:
-                progress_cb(100, "Recording source missing")
-            return
-
-        rec_path = self.recorder.rec_path
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        if not rec_path.is_file():
+            raise RuntimeError("Recording source missing.")
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         target_dir = self.manager.clips_dir / self.name
         target_dir.mkdir(parents=True, exist_ok=True)
         out_mp4 = target_dir / f"{self.name}_{timestamp}_custom_record_{int(duration)}s.mp4"
@@ -1198,13 +1193,13 @@ class CreatorSession:
         if progress_cb:
             progress_cb(45, "Encoding 9:16 vertical clip...")
 
-        filter_complex = build_vertical_filter_complex(self.layout)
+        filter_complex = build_vertical_filter_complex(processor.layout)
 
         ffmpeg_cmd = [
             "ffmpeg",
             "-y",
             "-ss", f"{start_t:.2f}",
-            "-to", f"{end_t:.2f}",
+            "-t", f"{duration:.2f}",
             "-i", str(rec_path),
             "-filter_complex", filter_complex,
             "-map", "[v]",
@@ -1215,20 +1210,15 @@ class CreatorSession:
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
-            str(out_mp4),
         ]
-
-        try:
-            res = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if res.returncode == 0 and out_mp4.exists():
-                size_mb = out_mp4.stat().st_size / (1024 * 1024)
-                self.manager.add_log(f"[{self.name}] Custom recording ready: {out_mp4.name} ({size_mb:.2f} MB)")
-                if self.clip_processor and self.clip_processor.enable_whisper:
-                    self.clip_processor._generate_subtitles(out_mp4, out_srt, clip_id=999)
-            else:
-                self.manager.add_log(f"[FFmpeg Error] Custom recording failed: {res.stderr[-300:]}")
-        except Exception as e:
-            self.manager.add_log(f"[Custom Recording Error] {e}")
+        ok, message = _render_video(ffmpeg_cmd, out_mp4)
+        if not ok:
+            raise RuntimeError(message)
+        self.manager.add_log(f"Saved segment {out_mp4.name}")
+        if processor.enable_whisper:
+            processor._generate_subtitles(out_mp4, out_srt, clip_id=999)
+            if not out_srt.exists():
+                return "Segment saved without captions."
 
     def tick(self, now: float):
         if self.is_running and self.recorder and not self.recorder.is_alive():
@@ -1494,12 +1484,14 @@ class WatcherManager:
             if self.clips_dir.resolve() not in dest_dir.parents:
                 return False, "Invalid destination folder."
             dest_dir.mkdir(parents=True, exist_ok=True)
-            for f in src_dir.iterdir():
-                if f.is_file() and f.name != "meta.json":
-                    target = dest_dir / f.name
-                    if target.exists():
-                        target = dest_dir / f"restored_{int(time.time())}_{f.name}"
-                    shutil.move(str(f), str(target))
+            files = [f for f in src_dir.iterdir() if f.is_file() and f.name != "meta.json"]
+            if not any(f.suffix == ".mp4" for f in files):
+                return False, "The original video is missing."
+            prefix = ""
+            if any((dest_dir / f.name).exists() for f in files):
+                prefix = f"restored_{secrets.token_hex(5)}_"
+            for f in files:
+                shutil.move(str(f), str(dest_dir / (prefix + f.name)))
             shutil.rmtree(src_dir, ignore_errors=True)
             self.add_log(f"[Trash] Restored '{meta.get('filename')}' to {creator}.")
             return True, f"Restored '{meta.get('filename')}'."
@@ -1548,18 +1540,9 @@ class WatcherManager:
 
     def delete_clip(self, clip_path_rel: str):
         with self.lock:
-            clean_rel = clip_path_rel.strip().lstrip("/").replace("\\", "/")
-            user_prefix = f"clips/user_{self.user_id}/"
-            if user_prefix in clean_rel:
-                clean_rel = clean_rel.split(user_prefix, 1)[1]
-            elif "clips/" in clean_rel:
-                clean_rel = clean_rel.split("clips/", 1)[1]
-
-            target_file = (self.clips_dir / clean_rel).resolve()
-            if self.clips_dir.resolve() not in target_file.parents:
-                return False, "Invalid clip path."
-
-            if not target_file.exists():
+            try:
+                target_file = _resolve_clip(self.clips_dir, self.user_id, clip_path_rel)
+            except HTTPException:
                 return False, "Clip file not found."
 
             try:
@@ -2484,7 +2467,7 @@ def api_delete_session_videos(streamer_name: str, user: dict = Depends(get_curre
 def _resolve_clip(root: Path, owner_id: int, url: str) -> Path:
     relative = url.lstrip("/").removeprefix("clips/").removeprefix(f"user_{owner_id}/")
     path = (root / relative).resolve()
-    if root.resolve() not in path.parents or path.suffix.lower() != ".mp4" or not path.is_file():
+    if path.parent.parent != root.resolve() or path.parent.name.startswith((".", "_")) or path.suffix.lower() != ".mp4" or not path.is_file():
         raise HTTPException(status_code=404, detail="Clip not found")
     return path
 
@@ -2520,7 +2503,7 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     headline = generate_eye_catching_title(creator_name, mp4_path.stem, mp4_path.with_suffix(".srt"), user_id=user["id"], allow_ai=False) if req.include_headline else ""
     exports_dir = manager.clips_dir / "_exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
-    out_name = f"{mp4_path.stem}_captioned.mp4"
+    out_name = f"{mp4_path.stem[:160]}_{secrets.token_hex(4)}_captioned.mp4"
     out_path = exports_dir / out_name
 
     ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline)
@@ -2548,12 +2531,8 @@ def api_trim_clip(req: TrimClipRequest, user: dict = Depends(get_current_user)):
     mp4_path = _resolve_clip(manager.clips_dir, user["id"], req.clip_url)
 
     creator_dir = mp4_path.parent
-    out_name = f"{mp4_path.stem}_trim_{int(req.start_sec)}s_{int(req.end_sec)}s.mp4"
+    out_name = f"{mp4_path.stem[:150]}_trim_{secrets.token_hex(5)}.mp4"
     out_path = creator_dir / out_name
-    if out_path.exists():
-        out_name = f"{mp4_path.stem}_trim_{int(time.time())}.mp4"
-        out_path = creator_dir / out_name
-
     out_srt = out_path.with_suffix(".srt")
     ok, msg = trim_clip_file(
         mp4_path,
