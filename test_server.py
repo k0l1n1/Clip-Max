@@ -36,3 +36,15 @@ def test_clip_editor_accepts_only_owned_video_files(tmp_path):
         with pytest.raises(server.HTTPException) as error:
             server._resolve_clip(root, 1, item.name if item != root else "")
         assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize("values", [{"layout": "unknown"}, {"min_messages": 0}, {"whisper_model": "unknown"}])
+def test_invalid_stream_options(client, values):
+    response = client.post("/api/start", json={"target": "example", **values})
+    assert response.status_code == 422
+
+
+def test_empty_upload(client, monkeypatch):
+    monkeypatch.setattr(server, "get_user_manager", lambda user_id: None)
+    response = client.post("/api/upload-video", files={"file": ("video.mp4", b"", "video/mp4")})
+    assert response.status_code == 400

@@ -2501,15 +2501,15 @@ async def api_upload_video(
         if content_type and not (content_type.startswith("video/") or content_type == "application/octet-stream"):
             raise HTTPException(status_code=400, detail="Uploaded file must be a video.")
 
-        target_dir = (manager.clips_dir / clean_creator).resolve()
-        if manager.clips_dir.resolve() not in target_dir.parents:
-            raise HTTPException(status_code=400, detail="Invalid creator folder path.")
-        target_dir.mkdir(parents=True, exist_ok=True)
-
         if file.size == 0:
             raise HTTPException(status_code=400, detail="The uploaded file is empty.")
         if file.size and file.size > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
+
+        target_dir = (manager.clips_dir / clean_creator).resolve()
+        if manager.clips_dir.resolve() not in target_dir.parents:
+            raise HTTPException(status_code=400, detail="Invalid creator folder path.")
+        target_dir.mkdir(parents=True, exist_ok=True)
 
         # Ensure creator exists in manager
         if clean_creator not in manager.creators:
@@ -2846,6 +2846,8 @@ def api_open_folder(user: dict = Depends(get_current_user)):
     try:
         if sys.platform == "win32":
             os.startfile(manager.clips_dir)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(manager.clips_dir)])
         else:
             subprocess.Popen(["xdg-open", str(manager.clips_dir)])
         return {"status": "ok", "path": str(manager.clips_dir)}
