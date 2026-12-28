@@ -76,6 +76,8 @@
     // View Routing: 'HOME' | 'STREAMER' | 'ALL'
     function switchView(viewName, creatorData = null) {
       currentView = viewName;
+      if (viewName === 'HOME') activeCreator = null;
+      lastCreators = '';
       const homeView = document.getElementById('view-home');
       const streamerView = document.getElementById('view-streamer');
       const homeBtn = document.getElementById('nav-btn-home');
@@ -532,7 +534,11 @@
       renderClipsList();
     }
 
+    let lastCreators = '';
     function updateSidebarCreators(creators) {
+      const signature = JSON.stringify([currentView, activeCreator, creators]);
+      if (signature === lastCreators) return;
+      lastCreators = signature;
       const container = document.getElementById('creators-sidebar-list');
       if (!container) return;
 
@@ -548,7 +554,7 @@
           : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
 
         return `
-          <div onclick="onSidebarCreatorClick('${escapeHtml(c.name)}')"
+          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick('${escapeHtml(c.name)}')"
             class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
             <div class="flex items-center gap-2.5 overflow-hidden">
               <div class="relative shrink-0">
@@ -1848,18 +1854,18 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        ['modal-review', 'modal-new-creator', 'modal-gemini', 'modal-trash'].forEach(id => {
+        ['modal-review-player', 'modal-new-creator', 'modal-gemini-key', 'modal-trash'].forEach(id => {
           const m = document.getElementById(id);
           if (m && !m.classList.contains('hidden')) {
-            if (id === 'modal-review' && typeof closeReviewModal === 'function') closeReviewModal();
+            if (id === 'modal-review-player' && typeof closeReviewModal === 'function') closeReviewModal();
             else m.classList.add('hidden');
           }
         });
       }
       if (e.code === 'Space') {
         const tag = (document.activeElement?.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-        const review = document.getElementById('modal-review');
+        if (tag === 'button' || tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        const review = document.getElementById('modal-review-player');
         const vid = document.getElementById('modal-video-player');
         if (review && !review.classList.contains('hidden') && vid) {
           e.preventDefault();
@@ -1877,3 +1883,22 @@
         statusPollHandle = setInterval(() => { if (!polling) pollStatus(); }, 1500);
       }
     });
+
+const menuButton = document.getElementById('menu-button');
+const navigation = document.getElementById('navigation');
+function toggleNavigation(open) {
+  document.body.classList.toggle('menu-open', open);
+  menuButton.setAttribute('aria-expanded', String(open));
+  document.querySelector('main').inert = open;
+  if (open) document.getElementById('nav-btn-home').focus();
+  else if (navigation.contains(document.activeElement)) menuButton.focus();
+}
+menuButton.onclick = () => toggleNavigation(!document.body.classList.contains('menu-open'));
+document.getElementById('scrim').onclick = () => toggleNavigation(false);
+navigation.addEventListener('click', e => {
+  if (document.body.classList.contains('menu-open') && e.target.closest('[onclick]')) toggleNavigation(false);
+}, true);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') toggleNavigation(false);
+});
+matchMedia('(max-width: 960px)').addEventListener('change', () => toggleNavigation(false));

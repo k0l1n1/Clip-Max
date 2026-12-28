@@ -12,7 +12,12 @@
 <body class="h-screen flex overflow-hidden bg-[#070709] text-white antialiased">
 
   <!-- LEFT SIDEBAR: Minimalist Professional Suite -->
-  <aside class="w-64 bg-[#09090b] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
+  <header id="mobile-bar">
+    <button id="menu-button" aria-controls="navigation" aria-expanded="false" aria-label="Toggle navigation">☰</button>
+    Clip Max
+  </header>
+  <button id="scrim" aria-label="Close navigation" tabindex="-1"></button>
+  <aside id="navigation" class="w-64 bg-[#09090b] border-r border-white/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
     
     <!-- Brand Header -->
     <div class="flex items-center justify-between px-2 pt-1.5 pb-2 border-b border-white/[0.06]">
