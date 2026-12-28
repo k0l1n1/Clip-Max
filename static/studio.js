@@ -123,6 +123,7 @@
     }
 
     function setupStreamerProfile(c) {
+      if (activeCreator !== c.name) resetPreview();
       activeCreator = c.name;
       document.getElementById('btn-streamer-start').disabled = c.platform === 'upload';
 
@@ -609,7 +610,6 @@
       const headerTitle = document.getElementById('clip-header-title');
 
       badge.textContent = clipName;
-      player.src = videoUrl;
       player.loop = isLooping;
       player.classList.remove('hidden');
       placeholder.classList.add('hidden');
@@ -622,22 +622,17 @@
       headerTitle.textContent = displayTitle;
       headerBadge.classList.remove('hidden');
 
+      currentParsedSubtitles = [];
+      subOverlay.classList.add('hidden');
       btnVideo.href = videoUrl;
       if (srtUrl) {
         btnSrt.href = srtUrl;
         btnSrt.classList.remove('hidden');
-        loadSubtitles(srtUrl);
+        loadSubtitles(srtUrl, videoUrl);
       } else {
         btnSrt.classList.add('hidden');
         subOverlay.classList.add('hidden');
         currentParsedSubtitles = [];
-      }
-
-      try {
-        await player.play();
-        document.getElementById('main-play-icon').textContent = "⏸";
-      } catch (err) {
-        document.getElementById('main-play-icon').textContent = "▶";
       }
 
       player.onloadedmetadata = () => {
@@ -669,6 +664,13 @@
           document.getElementById('main-play-icon').textContent = "↺";
         }
       };
+      player.src = videoUrl;
+      try {
+        await player.play();
+        document.getElementById('main-play-icon').textContent = "⏸";
+      } catch (err) {
+        document.getElementById('main-play-icon').textContent = "▶";
+      }
     }
 
     function togglePlay() {
@@ -747,12 +749,12 @@
       return `${m}:${String(s).padStart(2, '0')}`;
     }
 
-    async function loadSubtitles(srtUrl) {
+    async function loadSubtitles(srtUrl, videoUrl) {
       try {
         const res = await fetch(srtUrl);
         if (!res.ok) return;
         const srtText = await res.text();
-        currentParsedSubtitles = parseSRT(srtText);
+        if (document.getElementById('clip-player').getAttribute('src') === videoUrl) currentParsedSubtitles = parseSRT(srtText);
       } catch (err) {
         console.error("Subtitle error:", err);
       }
@@ -866,7 +868,7 @@
           closeNewCreatorModal();
           showToast(`Added creator '${name}'`, "success");
           pollStatus();
-          onSidebarCreatorClick(name);
+          switchView('STREAMER', {name, handle, platform});
         } else {
           showToast(data.detail || 'Could not add creator', "error");
         }
@@ -877,69 +879,52 @@
 
     async function removeCreator(name) {
       if (!name) return;
-      // Automatically remove creator without confirmation or notification
-      allCreatorsData = allCreatorsData.filter(c => c.name.toLowerCase() !== name.toLowerCase());
-      updateSidebarCreators(allCreatorsData);
-      if (activeCreator === name) {
-        switchView('HOME');
-      }
-
+      if (!confirm(`Remove ${name} from the sidebar? This stops any active recording. Saved clips will stay in the library.`)) return;
       try {
-        await fetch(`/api/creators/${encodeURIComponent(name)}`, {
-          method: 'DELETE'
-        });
+        await postAction('/api/creators/remove', {name});
+        if (activeCreator === name) switchView('HOME');
+        showToast('Creator removed. Saved clips are still available.', 'success');
         pollStatus();
-      } catch (err) {
-        console.error("Error removing creator:", err);
+      } catch (error) { reportError(error); }
+    }
+
+    async function moveToTrash(path, body) {
+      try {
+        const result = await postAction(path, body);
+        showToast(result.message || 'Moved to Trash.', 'success');
         pollStatus();
+        return true;
+      } catch (error) {
+        reportError(error);
+        return false;
       }
     }
 
-    function removeCurrentCreator() {
-      if (activeCreator && activeCreator !== 'ALL') {
-        removeCreator(activeCreator);
+    function deleteSessionVideos(streamer) {
+      if (confirm(`Move all clips for ${streamer} to Trash?`)) {
+        return moveToTrash('/api/videos/delete-session', {streamer});
       }
     }
 
-    async function deleteSessionVideos(streamerName) {
-      if (!streamerName) return;
-      // Automatically remove session videos without confirmation or notification
-      allSessionsData = allSessionsData.filter(s => s.streamer.toLowerCase() !== streamerName.toLowerCase());
-      renderAllVideosView();
-
-      try {
-        await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
-          method: 'DELETE'
-        });
-        pollStatus();
-      } catch (err) {
-        console.error("Error deleting video list:", err);
-        pollStatus();
-      }
+    async function deleteSingleClip(url) {
+      if (!url) return false;
+      const removed = await moveToTrash('/api/clips/delete', {url});
+      const player = document.getElementById('clip-player');
+      if (removed && player.getAttribute('src') === url) resetPreview();
+      return removed;
     }
 
-    async function deleteSingleClip(clipUrl) {
-      if (!clipUrl) return;
-      // Automatically remove single clip without confirmation or notification
-      allClipsData = allClipsData.filter(c => c.url !== clipUrl);
-      allSessionsData.forEach(s => {
-        if (s.clips) {
-          s.clips = s.clips.filter(c => c.url !== clipUrl);
-          s.clip_count = s.clips.length;
-        }
-      });
-      renderClipsList();
-      renderAllVideosView();
-
-      try {
-        await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
-          method: 'DELETE'
-        });
-        pollStatus();
-      } catch (err) {
-        console.error("Error deleting clip:", err);
-        pollStatus();
+    function resetPreview() {
+      selectedClip = null;
+      const player = document.getElementById('clip-player');
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      for (const id of ['clip-player', 'clip-actions', 'clip-header-badge', 'sub-overlay', 'replay-controls']) {
+        document.getElementById(id).classList.add('hidden');
       }
+      document.getElementById('player-placeholder').classList.remove('hidden');
+      document.getElementById('preview-badge').textContent = 'Select a clip';
     }
 
     // Encode data as a JS string literal before embedding it in an HTML attribute.
@@ -983,7 +968,7 @@
           <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
-                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.clips[0].srt_url || '')}, ${handlerArgument(session.title)})">
+                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.recording_url ? '' : session.clips[0].srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0].headline)})">
                 <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
@@ -1078,30 +1063,27 @@
       const dlVideo = document.getElementById('btn-modal-dl-video');
       const dlSrt = document.getElementById('btn-modal-dl-srt');
 
-      title.textContent = headline || "Clip Review";
+      const recording = videoUrl.startsWith('/rec/');
+      modal.classList.toggle('recording-preview', recording);
+      modalParsedSubs = [];
+      subOverlay.classList.add('hidden');
+      document.getElementById('clip-title-input').value = headline || '';
+      title.textContent = headline || 'Clip review';
       headerTitle.textContent = headline || "CLIP PREVIEW";
       dlVideo.href = videoUrl;
 
       if (srtUrl) {
         dlSrt.href = srtUrl;
         dlSrt.classList.remove('hidden');
-        loadModalSubtitles(srtUrl);
+        loadModalSubtitles(srtUrl, videoUrl);
       } else {
         dlSrt.classList.add('hidden');
         subOverlay.classList.add('hidden');
         modalParsedSubs = [];
       }
 
-      player.src = videoUrl;
       player.loop = modalLooping;
       modal.classList.remove('hidden');
-
-      try {
-        await player.play();
-        document.getElementById('modal-play-icon').textContent = "⏸";
-      } catch (err) {
-        document.getElementById('modal-play-icon').textContent = "▶";
-      }
 
       player.onloadedmetadata = () => {
         const dur = player.duration || 0;
@@ -1111,7 +1093,8 @@
         const endEl = document.getElementById('trim-end-sec');
         const trimFb = document.getElementById('trim-feedback');
         if (startEl) startEl.value = '0';
-        if (endEl && dur > 0) endEl.value = dur.toFixed(1);
+        startEl.max = endEl.max = String(dur);
+        endEl.value = String(Math.floor(dur * 1000) / 1000);
         if (trimFb) trimFb.classList.add('hidden');
       };
 
@@ -1138,13 +1121,39 @@
           document.getElementById('modal-play-icon').textContent = "↺";
         }
       };
+      player.src = videoUrl;
+      try {
+        await player.play();
+        document.getElementById('modal-play-icon').textContent = "⏸";
+      } catch (err) {
+        document.getElementById('modal-play-icon').textContent = "▶";
+      }
     }
 
     function closeReviewModal() {
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
-      if (player) player.pause();
+      currentModalVideoUrl = '';
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
       modal.classList.add('hidden');
+    }
+
+    async function saveClipTitle(event) {
+      event.preventDefault();
+      const url = currentModalVideoUrl;
+      const input = document.getElementById('clip-title-input');
+      if (!url || !input.value.trim()) return showToast('Enter a title first.', 'warning');
+      try {
+        const result = await postAction('/api/clips/title', {clip_url: url, title: input.value.trim()});
+        if (url !== currentModalVideoUrl) return;
+        input.value = result.title;
+        document.getElementById('modal-review-title').textContent = result.title;
+        document.getElementById('modal-header-title').textContent = result.title;
+        showToast('Title saved.', 'success');
+        pollStatus();
+      } catch (error) { reportError(error); }
     }
 
     function setTrimPoint(which) {
@@ -1161,9 +1170,11 @@
       const endSec = parseFloat(document.getElementById('trim-end-sec')?.value || '0');
       const btn = document.getElementById('btn-modal-trim-save');
       const fb = document.getElementById('trim-feedback');
-      if (isNaN(startSec) || isNaN(endSec) || endSec - startSec < 0.5) {
+      const source = currentModalVideoUrl;
+      const duration = document.getElementById('modal-video-player').duration;
+      if (!Number.isFinite(duration) || startSec < 0 || endSec > duration || !(endSec - startSec >= 0.5)) {
         if (fb) {
-          fb.textContent = 'End must be >= 0.5s after Start';
+          fb.textContent = 'Choose at least 0.5s within this clip.';
           fb.className = 'font-mono text-[10px] text-rose-400';
           fb.classList.remove('hidden');
         }
@@ -1191,7 +1202,7 @@
             fb.classList.remove('hidden');
           }
           await pollStatus();
-          openReviewModal(data.clip_url, data.srt_url || '', document.getElementById('modal-header-title')?.textContent || 'Trimmed Clip');
+          if (source === currentModalVideoUrl) openReviewModal(data.clip_url, data.srt_url || '', document.getElementById('modal-header-title')?.textContent || 'Trimmed Clip');
         } else {
           if (fb) {
             fb.textContent = data.detail || 'Trim failed';
@@ -1233,7 +1244,7 @@
         });
         const data = await res.json();
         if (res.ok && data.download_url) {
-          showToast("Export ready! Downloading captioned MP4...", "success");
+          showToast("Export ready. Downloading MP4…", "success");
           const a = document.createElement('a');
           a.href = data.download_url;
           a.download = data.filename || 'clip_captioned.mp4';
@@ -1255,37 +1266,16 @@
 
     async function deleteModalClip() {
       if (!currentModalVideoUrl) return;
-      // Automatically remove modal clip without confirmation or notification
-      const urlToDelete = currentModalVideoUrl;
-      closeReviewModal();
-
-      allClipsData = allClipsData.filter(c => c.url !== urlToDelete);
-      allSessionsData.forEach(s => {
-        if (s.clips) {
-          s.clips = s.clips.filter(c => c.url !== urlToDelete);
-          s.clip_count = s.clips.length;
-        }
-      });
-      renderClipsList();
-      renderAllVideosView();
-
-      try {
-        await fetch(`/api/clips/${encodeURIComponent(urlToDelete)}`, {
-          method: 'DELETE'
-        });
-        pollStatus();
-      } catch (err) {
-        console.error("Error deleting clip:", err);
-        pollStatus();
-      }
+      const url = currentModalVideoUrl;
+      if (await deleteSingleClip(url) && currentModalVideoUrl === url) closeReviewModal();
     }
 
-    async function loadModalSubtitles(srtUrl) {
+    async function loadModalSubtitles(srtUrl, videoUrl) {
       try {
         const res = await fetch(srtUrl);
         if (!res.ok) return;
         const srtText = await res.text();
-        modalParsedSubs = parseSRT(srtText);
+        if (videoUrl === currentModalVideoUrl) modalParsedSubs = parseSRT(srtText);
       } catch (err) {
         console.error("Modal sub error:", err);
       }
@@ -1681,7 +1671,7 @@
       listEl.innerHTML = `<div class="text-xs text-neutral-500 py-6 text-center">Loading Trash...</div>`;
       try {
         const res = await fetch('/api/trash');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error('Could not load Trash.');
         const data = await res.json();
         const items = data.items || [];
         if (items.length === 0) {
@@ -1709,25 +1699,35 @@
       }
     }
 
-    async function restoreTrashItem(trashId) {
-      await fetch(`/api/trash/restore/${encodeURIComponent(trashId)}`, { method: 'POST' });
-      await loadTrashItems();
-      pollStatus();
+    async function updateTrash(path, method) {
+      try {
+        const response = await fetch(path, {method});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Trash operation failed.');
+        showToast(result.message, 'success');
+        await loadTrashItems();
+        pollStatus();
+      } catch (error) { reportError(error); }
     }
 
-    async function deleteTrashItemForever(trashId) {
-      await fetch(`/api/trash/${encodeURIComponent(trashId)}`, { method: 'DELETE' });
-      await loadTrashItems();
-      pollStatus();
+    function restoreTrashItem(id) {
+      return updateTrash('/api/trash/restore/' + encodeURIComponent(id), 'POST');
     }
 
-    async function emptyAllTrash() {
-      await fetch('/api/trash', { method: 'DELETE' });
-      await loadTrashItems();
-      pollStatus();
+    function deleteTrashItemForever(id) {
+      if (confirm('Permanently delete this clip and its captions? This cannot be undone.')) {
+        return updateTrash('/api/trash/' + encodeURIComponent(id), 'DELETE');
+      }
+    }
+
+    function emptyAllTrash() {
+      if (confirm('Permanently delete every item in Trash? This cannot be undone.')) {
+        return updateTrash('/api/trash', 'DELETE');
+      }
     }
 
     async function cleanOldRecordings() {
+      if (!confirm('Permanently delete ALL inactive raw recordings, including recent files?')) return;
       const btn = document.getElementById('btn-clean-old-rec');
       const note = document.getElementById('trash-storage-note');
       if (btn) btn.disabled = true;
@@ -1738,11 +1738,12 @@
           body: JSON.stringify({ clean_all_recordings: true })
         });
         const data = await res.json();
-        if (res.ok && note && data.cleanup) {
+        if (!res.ok) throw new Error(data.detail || 'Cleanup failed.');
+        if (note && data.cleanup) {
           note.textContent = `Cleaned ${data.cleanup.deleted_recordings} raw recording(s), freed ${data.cleanup.freed_mb} MB.`;
         }
       } catch (err) {
-        console.error('Cleanup error:', err);
+        reportError(err);
       } finally {
         if (btn) btn.disabled = false;
       }
