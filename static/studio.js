@@ -133,7 +133,7 @@
         if (c.is_live) liveBadge.classList.remove('hidden');
         else liveBadge.classList.add('hidden');
       }
-      document.getElementById('streamer-avatar-header').src = c.avatar || `/static/avatars/ishowspeed.png`;
+      document.getElementById('streamer-avatar-header').src = c.avatar || `/static/avatars/default.svg`;
       document.getElementById('streamer-platform-header').textContent = (c.platform || 'TWITCH').toUpperCase();
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
@@ -165,7 +165,7 @@
       if (!matchedCreator) {
         let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
         let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/ishowspeed.png` };
+        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
       }
 
       // 1. Redirect to Streamer View
@@ -403,9 +403,9 @@
       }
       bar.classList.remove('hidden');
       const activeCount = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
-      if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : jobs.some(j => j.status === 'error') ? 'Check errors' : 'Completed';
+      if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : jobs.some(j => j.status === 'error') ? 'Check errors' : jobs.some(j => j.status === 'warning') ? 'Check warnings' : 'Completed';
       list.innerHTML = jobs.map(j => {
-        const badgeColor = j.status === 'error'
+        const badgeColor = j.status === 'warning' ? 'text-amber-300 border-amber-400' : j.status === 'error'
           ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
           : (j.status === 'done'
             ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
@@ -576,7 +576,7 @@
             class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
             <div class="flex items-center gap-2.5 overflow-hidden">
               <div class="relative shrink-0">
-                <img src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=27272a&color=ffffff'"
+                <img src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
                   class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
                 ${c.is_recording ? `
                   <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
@@ -903,9 +903,11 @@
 
     async function openRecordingsFolder() {
       try {
-        await fetch('/api/open-folder', { method: 'POST' });
+        const response = await fetch('/api/open-folder', { method: 'POST' });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'ok') throw new Error('Folder unavailable');
       } catch (err) {
-        console.error("Error opening recordings folder:", err);
+        showToast("Unable to open the clips folder on the studio computer.", "error");
       }
     }
 
@@ -1058,7 +1060,7 @@
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
                    onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.clips[0].srt_url || '')}, ${handlerArgument(session.title)})">
-                <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(session.streamer)}&background=18181b&color=ffffff'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
@@ -1153,7 +1155,7 @@
       if (!matchedCreator) {
         let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
         let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/ishowspeed.png` };
+        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
       }
 
       switchView('STREAMER', matchedCreator);

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/static/avatars/default.svg">
   <title>Clip Max - Viral Shorts Broadcast Studio</title>
   <link rel="stylesheet" href="/static/vendor/utilities.css">
   <link rel="stylesheet" href="/static/studio.css">
@@ -555,8 +556,8 @@
         
         <!-- Input Row -->
         <div class="flex items-center gap-3 px-3 py-2 bg-black/50 rounded-xl border border-white/[0.08] focus-within:border-white/30 transition">
-          <input id="all-input-link" type="text"
-            placeholder="Paste Twitch, Kick or YouTube link to cut clips across any stream"
+          <input id="all-input-link" aria-label="Stream link or channel" type="text"
+            placeholder="Paste a stream link or channel"
             onkeydown="if(event.key==='Enter') makeClipsFromAllVideos()"
             class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
         </div>
@@ -569,7 +570,7 @@
               <span>Upload Video</span>
             </button>
 
-            <select id="all-select-creator"
+            <select id="all-select-creator" aria-label="Saved creator"
               class="px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none">
               <option value="">No creator selected</option>
             </select>

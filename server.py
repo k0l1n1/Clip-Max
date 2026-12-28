@@ -953,7 +953,7 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
         out_thumb = THUMBS_DIR / f"{creator_name.lower()}_session.jpg"
         thumb_url = f"/static/thumbs/{out_thumb.name}"
 
-    if out_thumb.exists() and out_thumb.stat().st_size > 1000:
+    if out_thumb.exists() and out_thumb.stat().st_size > 0:
         return thumb_url
 
     # Try rec file first
@@ -969,14 +969,14 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
 
     if video_source and video_source.exists():
         try:
-            cmd = ["ffmpeg", "-y", "-ss", "00:00:04", "-i", str(video_source), "-vframes", "1", "-q:v", "2", str(out_thumb)]
+            cmd = ["ffmpeg", "-y", "-i", str(video_source), "-vf", "scale=480:-2", "-vframes", "1", "-q:v", "2", str(out_thumb)]
             subprocess.run(cmd, capture_output=True, timeout=10)
             if out_thumb.exists():
                 return thumb_url
         except Exception:
             pass
 
-    return f"/static/avatars/{creator_name.lower()}.png"
+    return "/static/avatars/default.svg"
 
 
 class CreatorSession:
@@ -1370,7 +1370,9 @@ class WatcherManager:
             creator_folder.mkdir(parents=True, exist_ok=True)
 
             if not avatar:
-                if platform == "youtube" or "youtube" in handle:
+                if platform == "upload":
+                    avatar = "/static/avatars/default.svg"
+                elif platform == "youtube" or "youtube" in handle:
                     avatar = f"https://unavatar.io/youtube/{clean_name}"
                 else:
                     avatar = f"https://unavatar.io/twitch/{clean_name}"
@@ -2109,7 +2111,10 @@ def submit_media_job(user_id: int, label: str, fn) -> str:
             with _JOBS_LOCK:
                 cur_status = _MEDIA_JOBS.get(job_id, {}).get("status")
             if cur_status not in ("done", "error"):
-                _update_job(job_id, status="done", progress=100, message=result if isinstance(result, str) else "Completed")
+                if isinstance(result, str):
+                    _update_job(job_id, status="warning", progress=100, message=result)
+                else:
+                    _update_job(job_id, status="done", progress=100, message="Completed")
         except Exception as e:
             _update_job(job_id, status="error", progress=100, message=f"Failed: {e}")
 
