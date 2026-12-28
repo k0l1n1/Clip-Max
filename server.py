@@ -240,16 +240,16 @@ def get_optional_user(request: Request) -> dict | None:
 
 def _get_default_user() -> dict:
     with get_db() as conn:
-        row = conn.execute("SELECT id, username FROM users ORDER BY id ASC LIMIT 1").fetchone()
+        row = conn.execute("SELECT id, username FROM users WHERE username = '!local'").fetchone()
         if row:
             return {"id": int(row["id"]), "username": str(row["username"])}
         salt = secrets.token_hex(16)
         p_hash, _ = _hash_password(secrets.token_urlsafe(24), salt)
         cur = conn.execute(
             "INSERT INTO users (username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?)",
-            ("studio", p_hash, salt, datetime.now().isoformat()),
+            ("!local", p_hash, salt, datetime.datetime.now(datetime.timezone.utc).isoformat()),
         )
-        return {"id": int(cur.lastrowid), "username": "studio"}
+        return {"id": int(cur.lastrowid), "username": "!local"}
 
 
 def get_current_user(request: Request) -> dict:
