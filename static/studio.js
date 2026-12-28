@@ -6,7 +6,6 @@
     let isLooping = false;
     let allClipsData = [];
     let allCreatorsData = [];
-    let activeWatcherTarget = '';
 
     function initChart() {
       const canvas = document.getElementById('chatChart');
@@ -125,7 +124,7 @@
 
     function setupStreamerProfile(c) {
       activeCreator = c.name;
-      activeWatcherTarget = c.handle || c.name;
+      document.getElementById('btn-streamer-start').disabled = c.platform === 'upload';
 
       document.getElementById('streamer-name-header').textContent = c.name;
       const liveBadge = document.getElementById('streamer-live-badge');
@@ -138,162 +137,82 @@
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
 
-      updatePlayerEmbed(c.platform === 'upload' ? '' : c.handle || c.name);
+      const target = c.youtube_video_id ? 'https://youtu.be/' + c.youtube_video_id : c.handle || c.name;
+      updatePlayerEmbed(c.platform === 'upload' ? '' : target);
       renderClipsList();
 
-      // Immediately connect live chat velocity monitoring to this creator
-      fetch('/api/creators/select', {
+      postAction('/api/creators/select', { name: c.name }).then(pollStatus).catch(reportError);
+    }
+
+    function reportError(error) {
+      showToast(error.message || 'Studio request failed.', 'error');
+    }
+
+    async function postAction(url, body) {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: c.name })
-      }).then(() => pollStatus()).catch(e => console.error(e));
+        body: JSON.stringify(body)
+      });
+      const result = await response.json();
+      if (!response.ok || result.status === 'error') {
+        const detail = Array.isArray(result.detail) ? result.detail[0]?.msg : result.detail;
+        throw new Error(detail || result.message || 'Studio request failed.');
+      }
+      return result;
     }
 
-    // Home Card Action: Paste link and Click Make Clips -> Redirects to Streamer Profile & Starts
-    async function makeClipsFromHome() {
-      const link = document.getElementById('home-input-link').value.trim();
-      const creatorDropdown = document.getElementById('home-select-creator').value;
-
-      let target = link || creatorDropdown;
-      if (!target) {
-        showToast("Please paste a Twitch, YouTube or Kick link, or select a creator.", "warning");
-        return;
-      }
-
-      // Find or create creator info
-      let matchedCreator = allCreatorsData.find(c => c.handle === target || c.name.toLowerCase() === target.toLowerCase() || target.includes(c.name.toLowerCase()));
-      if (!matchedCreator) {
-        let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
-        let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
-      }
-
-      // 1. Redirect to Streamer View
-      switchView('STREAMER', matchedCreator);
-
-      // 2. Start Watching automatically
-      startStreamerWatcher(target);
+    function startFromForm(view) {
+      const target = document.getElementById(view + '-input-link').value.trim()
+        || document.getElementById(view + '-select-creator').value;
+      if (!target) return showToast('Enter a stream link or choose a saved creator.', 'warning');
+      return startStreamerWatcher(target);
     }
 
-    async function startStreamerWatcher(targetOverride = null) {
-      const target = targetOverride || activeWatcherTarget;
-      if (!target) return;
-
-      const minMsgs = parseInt(document.getElementById('home-opt-min').value) || 5;
-      const quality = document.getElementById('home-opt-quality').value || "720p60,720p,best";
-      const model = document.getElementById('home-opt-model').value || "tiny";
-      const layout = document.getElementById('home-opt-layout')?.value || "blur";
-
-      updatePlayerEmbed(target);
-
+    let starting = false;
+    async function startStreamerWatcher(target = activeCreator) {
+      if (starting) return;
+      const minimum = document.getElementById('home-opt-min');
+      if (!minimum.checkValidity() || !minimum.value) {
+        document.getElementById('options-drawer').classList.remove('hidden');
+        minimum.reportValidity();
+        return showToast('Minimum chat count must be an integer between 1 and 100.', 'warning');
+      }
+      starting = true;
+      const buttons = document.querySelectorAll('[data-start]');
+      buttons.forEach(button => button.disabled = true);
+      const origin = currentView;
+      const previous = activeCreator;
       try {
-        const res = await fetch('/api/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            target: target,
-            min_messages: minMsgs,
-            quality: quality,
-            whisper_model: model,
-            layout: layout
-          })
+        const result = await postAction('/api/start', {
+          target,
+          min_messages: minimum.valueAsNumber,
+          quality: document.getElementById('home-opt-quality').value,
+          whisper_model: document.getElementById('home-opt-model').value,
+          layout: document.getElementById('home-opt-layout').value
         });
-        const data = await res.json();
+        if (currentView === origin && activeCreator === previous) switchView('STREAMER', result.creator);
+        showToast(result.message, 'info');
         pollStatus();
-      } catch (err) {
-        console.error("Start watcher error:", err);
+      } catch (error) {
+        reportError(error);
+      } finally {
+        starting = false;
+        buttons.forEach(button => button.disabled = false);
       }
     }
 
-    async function stopWatcher(targetOverride = null) {
-      const target = targetOverride || activeCreator;
+    async function recordingAction(path, button) {
+      if (button.disabled) return;
+      button.disabled = true;
       try {
-        await fetch('/api/stop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ target: target })
-        });
-        pollStatus();
-      } catch (err) {
-        console.error("Stop watcher error:", err);
-      }
-    }
-
-    // Manual Clipping Action: Works with 10s wait buffer feedback
-    async function triggerManualClip() {
-      const btn = document.getElementById('btn-manual-clip-streamer');
-      const label = document.getElementById('label-clip-button');
-      
-      try {
-        label.textContent = "Requesting Clip...";
-        const res = await fetch('/api/clip-now', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ target: activeCreator })
-        });
-        const data = await res.json();
-
-        if (!res.ok) {
-          showToast(data.detail || "Manual clip failed.", "error");
-          label.textContent = "Cut Clip (30s)";
-          return;
-        }
-
-        // Live countdown visual feedback for 12 seconds buffer
-        let countdown = 12;
-        btn.classList.add('animate-pulse');
-        const interval = setInterval(() => {
-          countdown--;
-          if (countdown > 0) {
-            label.textContent = `Rendering 9:16 (${countdown}s buffer)...`;
-          } else {
-            clearInterval(interval);
-            btn.classList.remove('animate-pulse');
-            label.textContent = "Clip Ready!";
-            setTimeout(() => {
-              label.textContent = "Cut Clip (30s)";
-            }, 3000);
-            pollStatus();
-          }
-        }, 1000);
-
-      } catch (err) {
-        showToast("Error triggering manual clip: " + err, "error");
-        label.textContent = "Cut Clip (30s)";
-      }
-    }
-
-    // Custom Range Recording Action (Point A to Point B)
-    async function toggleCustomRecording() {
-      const curCreatorObj = allCreatorsData.find(c => c.name.toLowerCase() === (activeCreator || '').toLowerCase());
-      const isCustomRecActive = curCreatorObj ? curCreatorObj.is_custom_recording : false;
-
-      if (!isCustomRecActive) {
-        // Start Point A
-        try {
-          const res = await fetch('/api/custom-record/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ target: activeCreator })
-          });
-          const data = await res.json();
-          pollStatus();
-        } catch (err) {
-          console.error("Start custom rec error:", err);
-        }
-      } else {
-        // Stop Point B and save
-        try {
-          const res = await fetch('/api/custom-record/stop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ target: activeCreator })
-          });
-          const data = await res.json();
-          pollStatus();
-        } catch (err) {
-          console.error("Stop custom rec error:", err);
-        }
+        const result = await postAction('/api/' + path, {target: activeCreator});
+        showToast(result.message, 'info');
+        await pollStatus();
+      } catch (error) {
+        reportError(error);
+      } finally {
+        button.disabled = false;
       }
     }
 
@@ -312,7 +231,7 @@
       }
       const selectId = currentView === 'ALL' ? 'all-select-creator' : 'home-select-creator';
       const selected = document.getElementById(selectId).value;
-      const creator = allCreatorsData.find(c => (c.handle || c.name) === selected)?.name || 'uploads';
+      const creator = selected || 'uploads';
       const model = document.getElementById('home-opt-model').value || "tiny";
       const layout = document.getElementById('home-opt-layout')?.value || "blur";
       
@@ -463,7 +382,12 @@
       const liveDot = document.getElementById('player-live-dot');
 
       const curCreatorObj = allCreatorsData.find(c => c.name.toLowerCase() === (activeCreator || '').toLowerCase());
-      const isCurRecording = curCreatorObj ? curCreatorObj.is_recording : data.is_running;
+      const isCurRecording = Boolean(curCreatorObj?.is_recording);
+      const elapsed = curCreatorObj?.elapsed_seconds || 0;
+      for (const id of ['btn-custom-rec-start', 'btn-manual-clip-streamer']) {
+        document.getElementById(id).disabled = !isCurRecording;
+      }
+      if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
       if (isCurRecording) {
         streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-red-950/80 text-red-200 border border-red-800 shadow-sm";
@@ -472,9 +396,9 @@
         btnStop.classList.remove('hidden');
         liveDot.className = "w-2 h-2 rounded-full bg-red-500 animate-pulse";
 
-        const hrs = String(Math.floor(data.elapsed_seconds / 3600)).padStart(2, '0');
-        const mins = String(Math.floor((data.elapsed_seconds % 3600) / 60)).padStart(2, '0');
-        const secs = String(data.elapsed_seconds % 60).padStart(2, '0');
+        const hrs = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+        const mins = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+        const secs = String(elapsed % 60).padStart(2, '0');
         timer.textContent = `${hrs}:${mins}:${secs}`;
       } else {
         streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-neutral-900 text-neutral-400 border border-neutral-800";
@@ -513,7 +437,7 @@
       }
 
       // 3. Chart update
-      if (data.bucket_history && data.bucket_history.length > 0) {
+      if (chartInstance && data.bucket_history?.length && data.active_creator === activeCreator) {
         if (!chartInstance) initChart();
         if (chartInstance) {
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
@@ -624,7 +548,7 @@
         select.dataset.version = version;
         const cur = select.value;
         select.innerHTML = `<option value="">Select creator</option>` + creators.map(c => `
-          <option value="${escapeHtml(c.handle || c.name)}" ${cur === (c.handle || c.name) ? 'selected' : ''}>
+          <option value="${escapeHtml(c.name)}" ${cur === c.name ? 'selected' : ''}>
             ${c.is_live ? '[LIVE] ' : ''}${escapeHtml(c.name)} (${escapeHtml((c.platform || 'Twitch').toUpperCase())})
           </option>
         `).join('');
@@ -1139,27 +1063,6 @@
         </div>
         </div>
       `).join('');
-    }
-
-    async function makeClipsFromAllVideos() {
-      const link = document.getElementById('all-input-link').value.trim();
-      const creatorDropdown = document.getElementById('all-select-creator').value;
-      const target = link || creatorDropdown;
-
-      if (!target) {
-        showToast("Paste a stream link or select a creator.", "warning");
-        return;
-      }
-
-      let matchedCreator = allCreatorsData.find(c => c.handle === target || c.name.toLowerCase() === target.toLowerCase() || target.includes(c.name.toLowerCase()));
-      if (!matchedCreator) {
-        let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
-        let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
-      }
-
-      switchView('STREAMER', matchedCreator);
-      startStreamerWatcher(target);
     }
 
     // Modal Review Controls

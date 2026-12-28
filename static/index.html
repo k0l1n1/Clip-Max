@@ -162,7 +162,7 @@
             <svg class="w-4 h-4 text-neutral-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
             <input aria-label="Stream link or channel" id="home-input-link" type="text"
               placeholder="Paste a stream link or channel"
-              onkeydown="if(event.key==='Enter') makeClipsFromHome()"
+              onkeydown="if(event.key==='Enter') startFromForm('home')"
               class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
           </div>
 
@@ -195,7 +195,7 @@
             <!-- Make Clips Button -->
             <div class="flex items-center gap-3">
               <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
-              <button onclick="makeClipsFromHome()"
+              <button data-start onclick="startFromForm('home')"
                 class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer shadow-[0_0_24px_rgba(255,255,255,0.22)] active:scale-95">
                 <span>Start watching</span>
                 <span class="text-[11px]">&rarr;</span>
@@ -327,20 +327,20 @@
 
         <div class="flex items-center gap-2 flex-wrap">
           <!-- Manual Clip Action Button -->
-          <button id="btn-manual-clip-streamer" onclick="triggerManualClip()"
+          <button id="btn-manual-clip-streamer" onclick="recordingAction('clip-now', this)"
             class="bg-white hover:bg-neutral-200 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer shadow-sm transition active:scale-95">
             <span id="label-clip-button">Cut Clip (30s)</span>
           </button>
 
           <!-- Custom Range Recording (Point A -> Point B) -->
-          <button id="btn-custom-rec-start" onclick="toggleCustomRecording()"
+          <button id="btn-custom-rec-start" onclick="recordingAction('custom-record/start', this)"
             class="bg-[#18181e] hover:bg-[#22222a] text-neutral-200 hover:text-white border border-rose-500/30 font-medium px-3 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition"
             title="Record custom video segment in background">
             <span class="w-2 h-2 rounded-full bg-rose-500"></span>
             <span id="label-custom-rec">Record Segment</span>
           </button>
           
-          <button id="btn-custom-rec-stop" onclick="toggleCustomRecording()"
+          <button id="btn-custom-rec-stop" onclick="recordingAction('custom-record/stop', this)"
             class="hidden bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition animate-pulse"
             title="Click to stop and save custom video segment">
             <span class="w-2 h-2 rounded-full bg-white"></span>
@@ -348,11 +348,11 @@
           </button>
 
           <!-- Start / Stop Primary Watcher -->
-          <button id="btn-streamer-start" onclick="startStreamerWatcher()"
+          <button data-start id="btn-streamer-start" onclick="startStreamerWatcher()"
             class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer shadow-sm active:scale-95">
             Start Monitor
           </button>
-          <button id="btn-streamer-stop" onclick="stopWatcher()"
+          <button id="btn-streamer-stop" onclick="recordingAction('stop', this)"
             class="hidden bg-neutral-800 hover:bg-neutral-700 text-white font-medium px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer border border-neutral-600">
             Stop Monitor
           </button>
@@ -558,7 +558,7 @@
         <div class="flex items-center gap-3 px-3 py-2 bg-black/50 rounded-xl border border-white/[0.08] focus-within:border-white/30 transition">
           <input id="all-input-link" aria-label="Stream link or channel" type="text"
             placeholder="Paste a stream link or channel"
-            onkeydown="if(event.key==='Enter') makeClipsFromAllVideos()"
+            onkeydown="if(event.key==='Enter') startFromForm('all')"
             class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
         </div>
 
@@ -583,7 +583,7 @@
 
           <div class="flex items-center gap-3">
             <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
-            <button onclick="makeClipsFromAllVideos()"
+            <button data-start onclick="startFromForm('all')"
               class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer">
               <span>Start watching</span>
             </button>
