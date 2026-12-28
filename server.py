@@ -31,13 +31,13 @@ import urllib.request
 import webbrowser
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, UploadFile, File, Form, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Import core watcher components
 from clip_watcher import (
@@ -2250,11 +2250,11 @@ def submit_media_job(user_id: int, label: str, fn) -> str:
     def _runner():
         _update_job(job_id, status="running", progress=15, message="Starting...")
         try:
-            fn(lambda pct, msg: _update_job(job_id, status="running", progress=pct, message=msg))
+            result = fn(lambda pct, msg: _update_job(job_id, status="running", progress=pct, message=msg))
             with _JOBS_LOCK:
                 cur_status = _MEDIA_JOBS.get(job_id, {}).get("status")
             if cur_status not in ("done", "error"):
-                _update_job(job_id, status="done", progress=100, message="Completed")
+                _update_job(job_id, status="done", progress=100, message=result if isinstance(result, str) else "Completed")
         except Exception as e:
             _update_job(job_id, status="error", progress=100, message=f"Failed: {e}")
 
@@ -2374,12 +2374,16 @@ def api_auth_me(request: Request):
     return {"authenticated": True, "user": user}
 
 
+WhisperModel = Literal["tiny", "base", "small", "medium", "large", "turbo"]
+Layout = Literal["blur", "split"]
+
+
 class StartRequest(BaseModel):
-    target: str
-    min_messages: int = 5
+    target: str = Field(min_length=1, max_length=2048)
+    min_messages: int = Field(default=5, ge=1, le=100)
     quality: str = "720p60,best"
-    whisper_model: str = "tiny"
-    layout: str = "blur"
+    whisper_model: WhisperModel = "tiny"
+    layout: Layout = "blur"
 
 
 class SelectCreatorRequest(BaseModel):
@@ -2474,8 +2478,8 @@ async def api_custom_record_stop(request: Request, user: dict = Depends(get_curr
 async def api_upload_video(
     file: UploadFile = File(...),
     creator: str = Form("uploads"),
-    whisper_model: str = Form("tiny"),
-    layout: str = Form("blur"),
+    whisper_model: WhisperModel = Form("tiny"),
+    layout: Layout = Form("blur"),
     user: dict = Depends(get_current_user),
 ):
     _check_rate_limit(f"upload:{user['id']}", max_calls=6, window_sec=60)
@@ -2502,12 +2506,19 @@ async def api_upload_video(
             raise HTTPException(status_code=400, detail="Invalid creator folder path.")
         target_dir.mkdir(parents=True, exist_ok=True)
 
+        if file.size == 0:
+            raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+        if file.size and file.size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
+
         # Ensure creator exists in manager
         if clean_creator not in manager.creators:
             manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
 
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", raw_filename)
+        timestamp += "_" + secrets.token_hex(5)
+        stem = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(raw_filename).stem).strip(".")[:100]
+        safe_filename = (stem or "video") + ext
         temp_input = manager.rec_dir / f"upload_{timestamp}_{safe_filename}"
 
         total_bytes = 0
@@ -2521,13 +2532,14 @@ async def api_upload_video(
                     if total_bytes > MAX_UPLOAD_BYTES:
                         raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
                     f.write(chunk)
-        except HTTPException:
+        except BaseException:
             if temp_input.exists():
                 temp_input.unlink(missing_ok=True)
             raise
 
         base_stem = safe_filename.rsplit(".", 1)[0]
-        out_clip_name = f"{base_stem}_{timestamp}_9_16_blur.mp4"
+        out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
+        staging = manager.rec_dir / f"encoding_{timestamp}.mp4"
         out_clip_path = target_dir / out_clip_name
         out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
@@ -2544,10 +2556,11 @@ async def api_upload_video(
                     "-c:v", "libx264", "-preset", "fast", "-crf", "22",
                     "-c:a", "aac", "-b:a", "128k",
                     "-movflags", "+faststart",
-                    str(out_clip_path),
+                    str(staging),
                 ]
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 if res.returncode == 0:
+                    staging.replace(out_clip_path)
                     manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
                     try:
                         if progress_cb:
@@ -2558,16 +2571,19 @@ async def api_upload_video(
                         model = whisper.load_model(whisper_model)
                         transcription = model.transcribe(str(out_clip_path))
                         writer = get_writer("srt", str(out_srt_path.parent))
-                        writer(transcription, out_clip_path.stem)
+                        writer(transcription, str(out_clip_path))
                         manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
                         if progress_cb:
                             progress_cb(90, "Generating viral headline...")
                         generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
                     except Exception as e:
-                        manager.add_log(f"Whisper transcription error: {e}")
+                        manager.add_log(f"Caption or title generation failed: {e}")
+                        return "Video saved. Caption or title generation failed."
                 else:
                     manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
+                    raise RuntimeError("Video conversion failed. Check the source file and FFmpeg log.")
             finally:
+                staging.unlink(missing_ok=True)
                 if temp_input.exists():
                     temp_input.unlink(missing_ok=True)
 
@@ -2575,7 +2591,7 @@ async def api_upload_video(
         manager.add_log(f"[Upload] Received video: {safe_filename}. Queued for 9:16 conversion...")
         return {
             "status": "ok",
-            "message": f"Queued '{safe_filename}' for 9:16 blurred short...",
+            "message": f"Queued '{safe_filename}' for 9:16 conversion ({layout})...",
             "creator": clean_creator,
             "job_id": job_id,
         }
@@ -2689,8 +2705,8 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
 
 class TrimClipRequest(BaseModel):
     clip_url: str
-    start_sec: float
-    end_sec: float
+    start_sec: float = Field(ge=0, allow_inf_nan=False)
+    end_sec: float = Field(gt=0, allow_inf_nan=False)
 
 
 @app.post("/api/clips/trim")
