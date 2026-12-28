@@ -48,3 +48,11 @@ def test_empty_upload(client, monkeypatch):
     monkeypatch.setattr(server, "get_user_manager", lambda user_id: None)
     response = client.post("/api/upload-video", files={"file": ("video.mp4", b"", "video/mp4")})
     assert response.status_code == 400
+
+
+def test_headlines_use_transcript_and_respect_saved_title(tmp_path):
+    captions = tmp_path / "clip.srt"
+    captions.write_text("1\n00:00:00,000 --> 00:00:01,000\nHere's the winner!\n")
+    assert server.generate_eye_catching_title("studio", "money", captions) == "HERE'S THE WINNER!"
+    captions.with_suffix(".title").write_text("My edit")
+    assert server.generate_eye_catching_title("studio", "money", captions) == "MY EDIT"

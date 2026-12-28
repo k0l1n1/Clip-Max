@@ -30,6 +30,7 @@ import time
 import urllib.request
 import webbrowser
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -880,24 +881,6 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
             except Exception:
                 pass
 
-    stem_lower = mp4_stem.lower()
-
-    # 2. Known curated titles for recognizable video slugs
-    if "best_friend" in stem_lower or "fight_for_money" in stem_lower or "money" in stem_lower:
-        return "BEST FRIENDS FIGHT FOR MONEY"
-    if "dont_call" in stem_lower or "your_mom" in stem_lower:
-        return "DON'T CALL YOUR MOM"
-    if "run_from" in stem_lower or "fog" in stem_lower:
-        return "RUN FROM THE FOG"
-    if "nolan" in stem_lower or "high_stake" in stem_lower or "duel" in stem_lower:
-        return "NOLAN'S HIGH STAKES DUEL"
-    if "revenge" in stem_lower:
-        return "REVENGE FOR HIS MOM"
-    if "cheat_code" in stem_lower:
-        return "THE ULTIMATE CHEAT CODE"
-    if "hunger_game" in stem_lower:
-        return "$250,000 HUNGER GAMES IN REAL LIFE"
-
     # 3. Read dialogue from SRT to extract peak moments & semantic hooks
     dialogue = ""
     spoken_sentences = []
@@ -923,138 +906,36 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
                 pass
             return ai_title
 
-    # 5. Semantic Dialogue-Driven Viral Hooks
-    if dialogue:
-        if any(w in dialogue for w in ["fight", "money", "dollar", "cash", "bet", "sword", "weapon", "best friend"]):
-            return "BEST FRIENDS FIGHT FOR MONEY"
-        if any(w in dialogue for w in ["autofocus", "camera", "lens", "blurry", "focus"]):
-            return "THE WORST CAMERA FAIL OF ALL TIME!"
-        if any(w in dialogue for w in ["tomorrow", "come out", "release date", "time zone"]):
-            return "DOES IT REALLY COME OUT TOMORROW?!"
-        if any(w in dialogue for w in ["shower", "take a shot", "step away", "brb"]):
-            return "HE SUDDENLY STEPPED AWAY FROM STREAM?!"
-        if any(w in dialogue for w in ["cheat", "glitch", "secret", "hack", "hidden", "code"]):
-            return "THE UNTOLD SECRET REVEALED!"
-        if any(w in dialogue for w in ["rage", "angry", "scream", "broke", "controller", "smash"]):
-            return "HE COMPLETELY LOST HIS MIND!"
-        if any(w in dialogue for w in ["clutch", "1v1", "1v5", "headshot", "kill streak", "lobby"]):
-            return "THE GREATEST 1V1 CLUTCH IN HISTORY!"
-        if any(w in dialogue for w in ["survive", "escape", "trap", "death", "died", "fall"]):
-            return "HOW DID HE ACTUALLY SURVIVE THIS?!"
-        if any(w in dialogue for w in ["omg", "oh my god", "no way", "impossible", "insane", "crazy", "what did"]):
-            return "DID HE ACTUALLY JUST SAY THAT?!"
-
-    # 5. Creator Specific High-CTR Rotation
-    hash_val = sum(ord(ch) for ch in mp4_stem)
-    c_lower = c_name.lower()
-    if "speed" in c_lower:
-        hooks = [
-            "SPEED'S CRAZIEST STREAM MOMENT",
-            "HE BROKE HIS SETUP LIVE!",
-            "THE COPS ACTUALLY SHOWED UP?!",
-            "SPEED COULD NOT BELIEVE THIS!",
-            "THE MOMENT SPEED COMPLETELY LOST IT"
-        ]
-        return hooks[hash_val % len(hooks)]
-    elif "kai" in c_lower:
-        hooks = [
-            "KAI CENAT'S WILDEST MOMENT",
-            "EVERYONE WAS IN TOTAL SHOCK!",
-            "THIS GOT OUT OF HAND FAST!",
-            "HE COULD NOT STOP LAUGHING!",
-            "THE STREAM WAS NOT READY FOR THIS"
-        ]
-        return hooks[hash_val % len(hooks)]
-    elif "jynxzi" in c_lower:
-        hooks = [
-            "THE GREATEST 1V5 CLUTCH IN HISTORY",
-            "HE BROKE HIS CONTROLLER LIVE!",
-            "THE ROUND OF A LIFETIME",
-            "HOW DID HE PULL THIS OFF?!",
-            "JYNXZI HITS AN IMPOSSIBLE CLUTCH"
-        ]
-        return hooks[hash_val % len(hooks)]
-    elif "mrbeast" in c_lower:
-        hooks = [
-            "BEST FRIENDS FIGHT FOR MONEY",
-            "DON'T CALL YOUR MOM",
-            "RUN FROM THE FOG",
-            "NOLAN'S HIGH STAKES DUEL",
-            "REVENGE FOR HIS MOM",
-            "THE ULTIMATE CHEAT CODE"
-        ]
-        return hooks[hash_val % len(hooks)]
-    elif "typical" in c_lower:
-        hooks = [
-            "DOES IT REALLY COME OUT TOMORROW?!",
-            "THE WORST CAMERA FAIL OF ALL TIME!",
-            "HOW DID HE SURVIVE THIS?!",
-            "THE GREATEST FORTNITE VICTORY EVER",
-            "HE SUDDENLY STEPPED AWAY FROM STREAM?!"
-        ]
-        return hooks[hash_val % len(hooks)]
+    # Pick an actual line of dialogue when no external title provider is configured.
+    if spoken_sentences:
+        line = next((line for line in spoken_sentences if 12 <= len(line) <= 72), spoken_sentences[0])
+        return line[:72].upper()
 
     # 6. Fallback based on clean stem
     clean = re.sub(r"_\d{8}_\d{6}.*", "", mp4_stem)
     clean = re.sub(r"_\d+s$", "", clean)
     clean = re.sub(r"clip_\d+.*", "", clean)
     clean = clean.replace(f"{c_name}_", "").replace("_", " ").strip().upper()
-    return clean or "BEST FRIENDS FIGHT FOR MONEY"
+    return clean or f"{c_name.upper()} HIGHLIGHT"
 
 
 THUMBS_DIR = STATIC_DIR / "thumbs"
 THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-STREAM_INFO_CACHE = {}
 
 
-def get_stream_reference_info(creator_name: str, platform: str = "twitch") -> tuple[str, str]:
-    """
-    Returns (stream_title, stream_category) for the stream being recorded.
-    """
-    c_lower = creator_name.lower()
-    if c_lower in STREAM_INFO_CACHE:
-        return STREAM_INFO_CACHE[c_lower]
-
-    title = None
-    category = "Live Stream"
-
-    if platform == "twitch" or ("youtube" not in c_lower and "mrbeast" not in c_lower):
-        try:
-            url = f"https://decapi.me/twitch/title/{creator_name}"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            t = urllib.request.urlopen(req, timeout=2.5).read().decode().strip()
-            if t and "not found" not in t.lower() and "error" not in t.lower():
-                title = t
-            url_g = f"https://decapi.me/twitch/game/{creator_name}"
-            req_g = urllib.request.Request(url_g, headers={"User-Agent": "Mozilla/5.0"})
-            g = urllib.request.urlopen(req_g, timeout=2.5).read().decode().strip()
-            if g and "not found" not in g.lower():
-                category = g
-        except Exception:
-            pass
-
-    if not title:
-        if "mrbeast" in c_lower:
-            title = "$250,000 Hunger Games In Real Life"
-            category = "YouTube"
-        elif "typical" in c_lower:
-            title = "GTA 6 Marathon (Early Access Coverage)"
-            category = "Grand Theft Auto VI"
-        elif "speed" in c_lower:
-            title = "Speed Live in Brazil (Special Event Stream)"
-            category = "IRL Stream"
-        elif "kai" in c_lower:
-            title = "Playing GTA 6 For The First Time With Guests"
-            category = "Just Chatting"
-        elif "jynxzi" in c_lower:
-            title = "Grinding Legends Division Top 100 Push"
-            category = "Rainbow Six Siege"
-        else:
-            title = f"{creator_name} Live Stream Recording"
-            category = "Live Broadcast"
-
-    STREAM_INFO_CACHE[c_lower] = (title, category)
-    return title, category
+@lru_cache(maxsize=2048)
+def _media_duration(path: Path, modified_ns: int) -> str:
+    """Cache by path and modification time so polling reuses unchanged media."""
+    try:
+        output = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", str(path)],
+            stderr=subprocess.DEVNULL, timeout=4, text=True,
+        )
+        seconds = round(float(output))
+        return f"{seconds // 60}:{seconds % 60:02d}"
+    except (OSError, subprocess.SubprocessError, ValueError, OverflowError):
+        return "—"
 
 
 def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_dir: Path | None = None, rec_dir: Path | None = None) -> str:
@@ -1096,31 +977,6 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
             pass
 
     return f"/static/avatars/{creator_name.lower()}.png"
-
-
-def get_session_duration(creator_name: str, clips_dir: Path | None = None, rec_dir: Path | None = None) -> str:
-    """
-    Gets the actual duration of the stream recording using ffprobe.
-    """
-    c_root = clips_dir or CLIPS_DIR
-    r_root = rec_dir or REC_DIR
-    rec_files = sorted(list(r_root.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
-    if rec_files and rec_files[0].stat().st_size > 100000:
-        target = rec_files[0]
-        try:
-            cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(target)]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-            data = json.loads(res.stdout)
-            dur = float(data["format"]["duration"])
-            mins = int(dur // 60)
-            secs = int(dur % 60)
-            return f"{mins:02d}:{secs:02d} long"
-        except Exception:
-            pass
-
-    c_clips = list((c_root / creator_name).glob("*.mp4"))
-    total_sec = max(30, len(c_clips) * 30)
-    return f"{total_sec // 60:02d}:{total_sec % 60:02d} long"
 
 
 class CreatorSession:
@@ -1833,10 +1689,7 @@ class WatcherManager:
                                     args=(c_name, mp4.stem, srt_file, self.user_id, True),
                                     daemon=True,
                                 ).start()
-                        hash_val = sum(ord(ch) for ch in mp4.name)
-                        score = 80 + (hash_val % 15)
-                        dur_sec = 15 + (hash_val % 25)
-
+                        stat = mp4.stat()
                         clips.append({
                             "name": mp4.name,
                             "streamer": c_name,
@@ -1846,11 +1699,11 @@ class WatcherManager:
                             "has_srt": srt_file.exists(),
                             "srt_url": f"/clips/user_{self.user_id}/{srt_rel}" if srt_rel else None,
                             "headline": headline,
-                            "score": score,
-                            "duration_str": f"0:{dur_sec:02d}",
+                            "modified": stat.st_mtime,
+                            "duration_str": _media_duration(mp4, stat.st_mtime_ns),
                         })
 
-            clips.sort(key=lambda c: c["created_at"], reverse=True)
+            clips.sort(key=lambda c: c["modified"], reverse=True)
 
             # Build creators list
             creators_list = []
@@ -1882,13 +1735,15 @@ class WatcherManager:
                 c_info = self.creators.get(creator_name, {})
                 c_platform = c_info.get("platform", "twitch")
 
-                title, category = get_stream_reference_info(creator_name, c_platform)
-                dur_str = get_session_duration(creator_name, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
+                title = f"{creator_name} clips"
+                category = c_platform.capitalize()
                 thumb = get_session_thumbnail(creator_name, user_id=self.user_id, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
                 is_live = self.is_creator_live(creator_name, c_platform)
 
                 rec_files = sorted(list(self.rec_dir.glob(f"{creator_name}_*.mp4")), key=lambda f: f.stat().st_size, reverse=True)
-                rec_url = f"/rec/user_{self.user_id}/{rec_files[0].name}" if (rec_files and rec_files[0].stat().st_size > 100000) else (c_clips[0]["url"] if c_clips else "")
+                recording = rec_files[0] if rec_files and rec_files[0].stat().st_size > 100000 else None
+                rec_url = f"/rec/user_{self.user_id}/{recording.name}" if recording else ""
+                dur_str = _media_duration(recording, recording.stat().st_mtime_ns) if recording else "—"
 
                 sessions.append({
                     "streamer": creator_name,

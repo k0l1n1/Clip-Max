@@ -658,8 +658,8 @@
         <div onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
           class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
           <div class="truncate pr-2">
-            <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${c.name}</div>
-            <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${c.streamer} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
+            <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${escapeHtml(c.name)}</div>
+            <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${escapeHtml(c.streamer)} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
@@ -694,7 +694,7 @@
 
       const found = allClipsData.find(c => c.name === clipName || c.url === videoUrl);
       const cleanTitle = clipName.replace(/_\d{8}_\d{6}.*/, '').replace(/clip_\d+_.*/, '').replace(/_/g, ' ').toUpperCase();
-      const displayTitle = headline || (found && found.headline) || cleanTitle || "BEST FRIENDS FIGHT FOR MONEY";
+      const displayTitle = headline || (found && found.headline) || cleanTitle || "CLIP PREVIEW";
       headerTitle.textContent = displayTitle;
       headerBadge.classList.remove('hidden');
 
@@ -1054,7 +1054,7 @@
         <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
           
           <!-- Session Header Card (Cinematic Studio Header) -->
-          <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex items-center justify-between">
+          <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
                    onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.clips[0].srt_url || '')}, ${handlerArgument(session.title)})">
@@ -1065,7 +1065,7 @@
                   </span>
                 ` : ''}
                 <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
-                  ${session.duration.split(' ')[0]}
+                  ${session.recording_url ? session.duration : session.clips[0].duration_str}
                 </span>
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
                   ▶ Review
@@ -1081,20 +1081,14 @@
                   <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
                 <p class="text-xs text-neutral-400 font-medium truncate mt-1">
-                  <span class="text-white font-bold">${session.streamer}</span> &bull; <span class="font-mono text-amber-300">${session.category || (session.platform ? session.platform.toUpperCase() : 'Twitch')}</span> &bull; ${session.duration} &bull; <span class="text-white font-bold">${session.clip_count} clips</span> &bull; recorded today
+                  ${escapeHtml(session.category)} &bull; ${session.clip_count} clips &bull; Updated ${new Date(session.clips[0].modified * 1000).toLocaleDateString()}
                 </p>
               </div>
             </div>
 
             <!-- Header Action Icons -->
             <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
-              <div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#052e16]/80 border border-emerald-500/40 text-[11px] font-mono text-emerald-400 font-bold shadow-sm select-none" title="Auto-push is active for this session">
-                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
-                <span>Auto Push: ON</span>
-              </div>
-              <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer">
-                <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
-              </a>
+              ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-neutral-300">Download recording</a>` : ''}
               <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
@@ -1109,13 +1103,6 @@
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
                 <video src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
-
-                <!-- Top-Left High-Contrast Score Badge (e.g. 85, 90) -->
-                <div class="absolute top-2.5 left-2.5 z-10 pointer-events-none">
-                  <span class="bg-black/90 text-white border border-white/30 font-black text-xs px-2 py-0.5 rounded-lg shadow-md tracking-tight">
-                    ${c.score}
-                  </span>
-                </div>
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
@@ -1187,7 +1174,7 @@
       const dlSrt = document.getElementById('btn-modal-dl-srt');
 
       title.textContent = headline || "Clip Review";
-      headerTitle.textContent = headline || "BEST FRIENDS FIGHT FOR MONEY";
+      headerTitle.textContent = headline || "CLIP PREVIEW";
       dlVideo.href = videoUrl;
 
       if (srtUrl) {
