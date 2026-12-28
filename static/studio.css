@@ -1,0 +1,43 @@
+    :root { color-scheme: dark; }
+    body {
+      background-color: #050507;
+      color: #f4f4f5;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: -0.01em;
+    }
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+    .hero-glow {
+      background-color: #050507;
+      background-image:
+        radial-gradient(ellipse 75% 45% at 50% -5%, rgba(99, 102, 241, 0.18), transparent 65%),
+        radial-gradient(ellipse 50% 35% at 85% 10%, rgba(244, 63, 94, 0.08), transparent 60%),
+        radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px;
+    }
+    .glass-card {
+      background: linear-gradient(180deg, rgba(22, 22, 28, 0.82) 0%, rgba(13, 13, 17, 0.88) 100%);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+    }
+    .glass-card-hover {
+      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .glass-card-hover:hover {
+      border-color: rgba(255, 255, 255, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 20px 48px -12px rgba(0, 0, 0, 0.75);
+      transform: translateY(-2px);
+    }
+    .live-badge-glow {
+      box-shadow: 0 0 16px rgba(239, 35, 60, 0.75);
+    }
+    @keyframes toastSlideIn {
+      from { opacity: 0; transform: translateY(12px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .toast-enter { animation: toastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+@font-face { font-family: Inter; src: url(vendor/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
