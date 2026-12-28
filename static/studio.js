@@ -76,6 +76,11 @@
     // View Routing: 'HOME' | 'STREAMER' | 'ALL'
     function switchView(viewName, creatorData = null) {
       currentView = viewName;
+      if (viewName !== 'STREAMER') {
+        const zone = document.getElementById(viewName === 'ALL' ? 'all-drop-zone' : 'drop-zone');
+        zone.append(document.getElementById('options-drawer'));
+        zone.parentElement.insertBefore(document.getElementById('active-jobs-bar'), zone.nextSibling);
+      }
       if (viewName === 'HOME') activeCreator = null;
       lastCreators = '';
       const homeView = document.getElementById('view-home');
@@ -292,11 +297,18 @@
     async function handleFileUpload(event) {
       const file = event.target.files[0];
       if (!file) return;
+      event.target.value = "";
       uploadVideoFile(file);
     }
 
     async function uploadVideoFile(file) {
-      const creator = activeCreator && activeCreator !== 'ALL' ? activeCreator : (document.getElementById('home-select-creator').value || "uploads");
+      if (!file.size || file.size > 250 * 1024 * 1024) {
+        showToast("Choose a non-empty video up to 250 MB.", "warning");
+        return;
+      }
+      const selectId = currentView === 'ALL' ? 'all-select-creator' : 'home-select-creator';
+      const selected = document.getElementById(selectId).value;
+      const creator = allCreatorsData.find(c => (c.handle || c.name) === selected)?.name || 'uploads';
       const model = document.getElementById('home-opt-model').value || "tiny";
       const layout = document.getElementById('home-opt-layout')?.value || "blur";
       
@@ -316,7 +328,7 @@
         const data = await res.json();
         if (res.ok) {
           showToast(`Upload queued for '${creator}'!`, "success");
-          switchView('STREAMER', { name: creator, handle: creator, platform: "upload" });
+          // Stay with the visible queue while conversion runs.
           pollStatus();
         } else {
           showToast(`Upload error: ${data.detail || 'Failed'}`, "error");
@@ -327,8 +339,7 @@
     }
 
     // Drag and Drop handling on Home Card
-    const dropZone = document.getElementById('drop-zone');
-    if (dropZone) {
+    for (const dropZone of document.querySelectorAll('#drop-zone, #all-drop-zone')) {
       ['dragenter', 'dragover'].forEach(name => {
         dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
       });
@@ -388,7 +399,7 @@
       }
       bar.classList.remove('hidden');
       const activeCount = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
-      if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : 'Completed';
+      if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : jobs.some(j => j.status === 'error') ? 'Check errors' : 'Completed';
       list.innerHTML = jobs.map(j => {
         const badgeColor = j.status === 'error'
           ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
@@ -416,7 +427,10 @@
     function updateUI(data) {
       allClipsData = data.clips || [];
       allCreatorsData = data.creators || [];
-      allSessionsData = data.sessions || [];
+      const sessions = data.sessions || [];
+      const changed = currentView === 'ALL' && JSON.stringify(sessions) !== JSON.stringify(allSessionsData);
+      allSessionsData = sessions;
+      if (changed) renderAllVideosView();
 
       // 1. Home stats update
       document.getElementById('stat-recording').textContent = data.recording_count !== undefined ? data.recording_count : (data.is_running ? "1" : "0");
@@ -601,6 +615,9 @@
       ['home-select-creator', 'all-select-creator'].forEach(id => {
         const select = document.getElementById(id);
         if (!select) return;
+        const version = JSON.stringify(creators.map(c => [c.name, c.handle, c.is_live, c.platform]));
+        if (select.dataset.version === version) return;
+        select.dataset.version = version;
         const cur = select.value;
         select.innerHTML = `<option value="">Select creator</option>` + creators.map(c => `
           <option value="${escapeHtml(c.handle || c.name)}" ${cur === (c.handle || c.name) ? 'selected' : ''}>
@@ -1124,7 +1141,7 @@
       const target = link || creatorDropdown;
 
       if (!target) {
-        alert("Please paste a Twitch, YouTube or Kick link, or select a creator.");
+        showToast("Paste a stream link or select a creator.", "warning");
         return;
       }
 
