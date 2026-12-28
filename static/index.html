@@ -377,7 +377,6 @@
               <span class="text-neutral-300 font-medium flex items-center gap-2">
                 <span id="player-live-dot" class="w-1.5 h-1.5 rounded-full bg-neutral-500"></span>
                 <span class="font-semibold tracking-tight text-xs">Live Broadcast Feed</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-neutral-400 border border-white/10">60 FPS</span>
               </span>
               <div class="flex items-center gap-2">
                 <span class="text-[10px] font-mono text-neutral-500">TIMECODE:</span>
@@ -389,7 +388,7 @@
               <div id="stream-placeholder" class="text-center p-8 text-neutral-500 flex flex-col items-center gap-1.5">
                 <p class="text-xs text-neutral-400">Click <strong class="text-white">Start Monitor</strong> above to connect live stream.</p>
               </div>
-              <iframe id="stream-frame" src="" class="w-full h-full border-0 hidden" allowfullscreen="true"></iframe>
+              <iframe id="stream-frame" title="Live stream preview" class="w-full h-full border-0 hidden" allowfullscreen="true"></iframe>
             </div>
           </div>
 
@@ -405,7 +404,7 @@
               </div>
 
               <!-- Spike Formula Display Pill -->
-              <div class="flex items-center gap-3 text-xs font-mono text-[11px]">
+              <div class="flex flex-wrap items-center gap-3 text-xs font-mono text-[11px]">
                 <div class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-neutral-900 border border-neutral-800 text-neutral-300">
                   <span class="text-neutral-400">Threshold:</span>
                   <span class="text-white font-semibold">10s count ≥ 1.82 × 3-min median</span>

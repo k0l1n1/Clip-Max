@@ -75,6 +75,10 @@
 
     // View Routing: 'HOME' | 'STREAMER' | 'ALL'
     function switchView(viewName, creatorData = null) {
+      if (currentView === 'STREAMER' && viewName !== 'STREAMER') {
+        document.getElementById('stream-frame').removeAttribute('src');
+        document.getElementById('clip-player').pause();
+      }
       currentView = viewName;
       if (viewName !== 'STREAMER') {
         const zone = document.getElementById(viewName === 'ALL' ? 'all-drop-zone' : 'drop-zone');
@@ -134,7 +138,7 @@
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
 
-      updatePlayerEmbed(c.handle || c.name);
+      updatePlayerEmbed(c.platform === 'upload' ? '' : c.handle || c.name);
       renderClipsList();
 
       // Immediately connect live chat velocity monitoring to this creator
@@ -568,11 +572,11 @@
           : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
 
         return `
-          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick('${escapeHtml(c.name)}')"
+          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
             class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
             <div class="flex items-center gap-2.5 overflow-hidden">
               <div class="relative shrink-0">
-                <img src="${c.avatar}" onerror="this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=27272a&color=ffffff'"
+                <img src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=27272a&color=ffffff'"
                   class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
                 ${c.is_recording ? `
                   <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
@@ -600,7 +604,7 @@
                 </span>
               ` : '')}
               ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
-              <button onclick="event.stopPropagation(); removeCreator('${escapeHtml(c.name)}')"
+              <button onclick="event.stopPropagation(); removeCreator(${handlerArgument(c.name)})"
                 title="Remove creator"
                 class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
                 <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
@@ -651,14 +655,14 @@
       }
 
       clipsList.innerHTML = filtered.map(c => `
-        <div onclick="playClip('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.name)}', '${escapeHtml(c.headline || '')}')"
+        <div onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
           class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
           <div class="truncate pr-2">
             <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${c.name}</div>
             <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${c.streamer} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button onclick="event.stopPropagation(); deleteSingleClip('${c.url}')" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+            <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
             <span class="text-xs text-neutral-500 group-hover:text-white font-mono transition">&rarr;</span>
@@ -862,6 +866,10 @@
       const frame = document.getElementById('stream-frame');
       const placeholder = document.getElementById('stream-placeholder');
       const t = target.trim();
+      frame.removeAttribute('src');
+      frame.classList.add('hidden');
+      placeholder.classList.remove('hidden');
+      placeholder.textContent = 'Choose a saved clip to preview it.';
       if (!t) return;
 
       const isYt = t.includes("youtube.com") || t.includes("youtu.be");
@@ -874,6 +882,10 @@
         if (m1) vidId = m1[1];
         else if (m2) vidId = m2[1];
 
+        if (!vidId) {
+          placeholder.textContent = 'Paste a YouTube watch link in the studio to preview this live stream.';
+          return;
+        }
         if (vidId) {
           frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
         }
@@ -882,7 +894,7 @@
         frame.src = `https://player.kick.com/${clean}`;
       } else {
         const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').replace(/[@#]/g, '');
-        frame.src = `https://player.twitch.tv/?channel=${clean}&parent=localhost&parent=127.0.0.1&muted=false`;
+        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean.split(/[/?#]/)[0])}&parent=${location.hostname}&muted=true`;
       }
 
       placeholder.classList.add('hidden');
@@ -1004,6 +1016,11 @@
       }
     }
 
+    // Encode data as a JS string literal before embedding it in an HTML attribute.
+    function handlerArgument(value) {
+      return escapeHtml(JSON.stringify(String(value ?? '')));
+    }
+
     function escapeHtml(str) {
       if (!str) return '';
       return String(str)
@@ -1040,8 +1057,8 @@
           <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
-                   onclick="openReviewModal('${session.recording_url || session.clips[0].url}', '${session.clips[0].srt_url || ''}', '${escapeHtml(session.title)}')">
-                <img src="${session.thumb}" onerror="this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(session.streamer)}&background=18181b&color=ffffff'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.clips[0].srt_url || '')}, ${handlerArgument(session.title)})">
+                <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=${encodeURIComponent(session.streamer)}&background=18181b&color=ffffff'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
@@ -1078,7 +1095,7 @@
               <a href="${session.recording_url || session.clips[0].url}" download title="Download Full Stream Recording" class="p-2 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
               </a>
-              <button onclick="deleteSessionVideos('${escapeHtml(session.streamer)}')" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
+              <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -1087,11 +1104,11 @@
           <!-- Horizontal Grid of 9:16 Shorts Cards (Cinematic Studio Cards) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             ${session.clips.map(c => `
-              <div onclick="openReviewModal('${c.url}', '${c.srt_url || ''}', '${escapeHtml(c.headline || session.streamer.toUpperCase())}')"
+              <div onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
                 class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
-                <video src="${c.url}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
+                <video src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
 
                 <!-- Top-Left High-Contrast Score Badge (e.g. 85, 90) -->
                 <div class="absolute top-2.5 left-2.5 z-10 pointer-events-none">
@@ -1122,7 +1139,7 @@
                 </div>
 
                 <!-- Hover Delete Single Video Button -->
-                <button onclick="event.stopPropagation(); deleteSingleClip('${c.url}')" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
+                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
 
@@ -1786,10 +1803,10 @@
               <div class="text-[11px] text-neutral-400 font-mono truncate">${escapeHtml(item.creator)} &bull; ${item.size_mb} MB &bull; ${escapeHtml(item.deleted_at)}</div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <button onclick="restoreTrashItem('${escapeHtml(item.trash_id)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 cursor-pointer transition">
+              <button onclick="restoreTrashItem(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 cursor-pointer transition">
                 Restore
               </button>
-              <button onclick="deleteTrashItemForever('${escapeHtml(item.trash_id)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer transition">
+              <button onclick="deleteTrashItemForever(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer transition">
                 Delete Forever
               </button>
             </div>
