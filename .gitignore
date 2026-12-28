@@ -27,3 +27,4 @@ settings.json
 creators.json
 clipmax.db
 clipmax.db-*
+node_modules/
