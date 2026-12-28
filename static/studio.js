@@ -345,16 +345,35 @@
       drawer.classList.toggle('hidden');
     }
 
+    let polling = false;
+    let refreshPending = false;
     async function pollStatus() {
+      if (document.hidden) return;
+      if (polling) {
+        refreshPending = true;
+        return;
+      }
+      polling = true;
+      const connection = document.getElementById('connection');
       try {
-        const res = await fetch('/api/status');
-        if (!res.ok) return;
-        const data = await res.json();
-        updateUI(data);
+        const res = await fetch('/api/status', {signal: AbortSignal.timeout(12000)});
+        if (!res.ok) throw new Error('Studio unavailable');
+        updateUI(await res.json());
+        connection.textContent = 'Connected';
+        connection.dataset.online = 'true';
       } catch (err) {
+        connection.textContent = 'Reconnecting…';
+        connection.dataset.online = 'false';
         console.error("Status poll error:", err);
+      } finally {
+        polling = false;
+        if (refreshPending) {
+          refreshPending = false;
+          pollStatus();
+        }
       }
     }
+    document.addEventListener('visibilitychange', pollStatus);
 
     function renderJobsBar(jobs) {
       const bar = document.getElementById('active-jobs-bar');
@@ -413,6 +432,7 @@
       }
 
       // Background Job Queue Progress Bar
+      document.getElementById('job-total').textContent = (data.jobs || []).filter(j => ['queued', 'running'].includes(j.status)).length;
       renderJobsBar(data.jobs || []);
 
       // 2. Streamer header state
@@ -576,9 +596,9 @@
         const select = document.getElementById(id);
         if (!select) return;
         const cur = select.value;
-        select.innerHTML = `<option value="">No creator selected</option>` + creators.map(c => `
+        select.innerHTML = `<option value="">Select creator</option>` + creators.map(c => `
           <option value="${escapeHtml(c.handle || c.name)}" ${cur === (c.handle || c.name) ? 'selected' : ''}>
-            ${c.is_live ? '[LIVE] ' : ''}${escapeHtml(c.name)} (${(c.platform || 'Twitch').toUpperCase()})
+            ${c.is_live ? '[LIVE] ' : ''}${escapeHtml(c.name)} (${escapeHtml((c.platform || 'Twitch').toUpperCase())})
           </option>
         `).join('');
       });
@@ -603,7 +623,7 @@
       if (countBadge) countBadge.textContent = filtered.length;
 
       if (filtered.length === 0) {
-        clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${activeCreator || 'this creator'}.</div>`;
+        clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${escapeHtml(activeCreator || 'this creator')}.</div>`;
         return;
       }
 
@@ -1854,6 +1874,6 @@
       loadAISettings();
       pollStatus();
       if (!statusPollHandle) {
-        statusPollHandle = setInterval(pollStatus, 1500);
+        statusPollHandle = setInterval(() => { if (!polling) pollStatus(); }, 1500);
       }
     });

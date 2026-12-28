@@ -29,18 +29,14 @@
         </div>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="relative flex h-2 w-2" title="System Online">
-          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60"></span>
-          <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
-        </span>
-      </div>
+              </div>
     </div>
 
     <!-- Home Button -->
     <button onclick="switchView('HOME')" id="nav-btn-home"
       class="w-full bg-white text-black font-bold px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer shadow-sm">
       <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-      <span>Home Hub</span>
+      <span>Studio</span>
     </button>
 
     <!-- All Videos Button with Count Badge -->
@@ -66,7 +62,7 @@
     <!-- Creators Section -->
     <div class="pt-2 space-y-2">
       <div class="px-2 text-neutral-400 text-[10px] font-bold tracking-wider uppercase flex items-center justify-between">
-        <span>Active Creators</span>
+        <span>Creators</span>
         <span class="text-[9px] font-mono text-neutral-500">DVR MULTI</span>
       </div>
 
@@ -101,7 +97,7 @@
         class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-indigo-500/30 transition flex items-center justify-between cursor-pointer group">
         <div class="flex items-center gap-2">
           <svg class="w-3.5 h-3.5 fill-indigo-400 group-hover:fill-indigo-300 transition" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
-          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Gemini AI</span>
+          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">AI titles</span>
         </div>
         <span id="sidebar-gemini-badge" class="text-[9px] font-mono text-neutral-500 group-hover:text-indigo-300 uppercase font-semibold">KEY</span>
       </button>
@@ -121,12 +117,10 @@
       <div class="flex items-center justify-between z-10 flex-wrap gap-4">
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-xl md:text-2xl font-bold text-white tracking-tight">Broadcast Control Room</h1>
-            <span class="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-medium px-2 py-0.5 rounded-md">ONLINE</span>
+            <h1 class="text-xl md:text-2xl font-bold text-white tracking-tight">Clip studio</h1>
+            <span role="status" id="connection">Connecting</span>
           </div>
-          <p class="text-xs text-neutral-400 font-medium mt-0.5">Autonomous chat velocity spikes (<span class="font-mono text-neutral-200 font-semibold">1.82x</span>) &bull; Multi-stream DVR &bull; <span id="home-creator-count">4</span> creators tracked.</p>
         </div>
-
         <div class="flex items-center gap-2.5 flex-wrap">
           <!-- Gemini AI Key Button -->
           <button onclick="openGeminiModal()" id="btn-top-gemini"
@@ -142,37 +136,17 @@
             <span>GitHub</span>
           </a>
 
-          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span class="font-semibold">Auto Push: ON</span>
-          </div>
-
-          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 border border-white/10 text-neutral-300">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span>Live Sync 60fps</span>
-          </div>
         </div>
       </div>
 
       <!-- Center Hero: Clean Minimal Input -->
       <div class="my-auto max-w-2xl mx-auto w-full z-10 py-8">
         <div class="text-center mb-7">
-          <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-neutral-300 mb-4 shadow-sm">
-            <span class="relative flex h-2 w-2">
-              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-              <span class="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-            </span>
-            <span>Autonomous Clipping &bull; 9:16 Vertical Subtitles</span>
-          </div>
-          <h2 class="text-3xl md:text-5xl font-extrabold tracking-tight bg-gradient-to-b from-white via-white to-neutral-400 bg-clip-text text-transparent pb-1">
-            Clip Broadcast Streams
-          </h2>
-          <p class="text-neutral-400 text-xs md:text-sm mt-2 font-normal max-w-lg mx-auto">
-            Paste a Twitch, Kick, or YouTube stream link — or drop any video — to generate captioned 9:16 vertical shorts automatically.
-          </p>
+          <div class="wave" aria-hidden="true"><i style="height:4px"></i><i style="height:8px"></i><i style="height:16px"></i><i style="height:10px"></i><i style="height:21px"></i><i style="height:34px"></i><i style="height:19px"></i><i style="height:10px"></i><i style="height:28px"></i><i style="height:48px"></i><i style="height:33px"></i><i style="height:18px"></i><i style="height:26px"></i><i style="height:12px"></i><i style="height:20px"></i><i style="height:12px"></i><i style="height:7px"></i><i style="height:4px"></i></div>
+          <h2>Turn streams into <em>shorts</em></h2>
+          <p class="mt-3 text-sm text-neutral-300">Catch chat spikes on Twitch or YouTube Live, or upload a video<br class="hidden md:block"> to create a vertical 9:16 clip.</p>
         </div>
 
-        <!-- Main Input Card with Drag & Drop -->
         <div class="p-[1px] rounded-2xl bg-gradient-to-b from-white/20 via-white/[0.07] to-transparent shadow-[0_24px_80px_-16px_rgba(99,102,241,0.22)]">
         <div id="drop-zone"
           class="glass-card rounded-2xl p-4 flex flex-col gap-3 transition-all border-0">
@@ -180,8 +154,8 @@
           <!-- Input Row -->
           <div class="flex items-center gap-3 px-3.5 py-2.5 bg-black/60 rounded-xl border border-white/[0.08] focus-within:border-indigo-400/50 focus-within:ring-2 focus-within:ring-indigo-500/15 transition">
             <svg class="w-4 h-4 text-neutral-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
-            <input id="home-input-link" type="text"
-              placeholder="Paste Twitch, Kick or YouTube link (e.g. https://twitch.tv/tarik)"
+            <input aria-label="Stream link or channel" id="home-input-link" type="text"
+              placeholder="Paste a stream link or channel"
               onkeydown="if(event.key==='Enter') makeClipsFromHome()"
               class="w-full text-sm text-white placeholder-neutral-500 focus:outline-none bg-transparent font-normal" />
           </div>
@@ -199,7 +173,7 @@
 
               <!-- Creator Selector Dropdown -->
               <div class="relative">
-                <select id="home-select-creator"
+                <select aria-label="Saved creator" id="home-select-creator"
                   class="px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none appearance-none pr-6">
                   <option value="">No creator selected</option>
                 </select>
@@ -208,7 +182,7 @@
               <!-- Options Button (Quality, Threshold, Whisper) -->
               <button onclick="toggleOptionsDrawer()"
                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
-                <span>Tuning & Whisper</span>
+                <span>Options</span>
               </button>
             </div>
 
@@ -217,7 +191,7 @@
               <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
               <button onclick="makeClipsFromHome()"
                 class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer shadow-[0_0_24px_rgba(255,255,255,0.22)] active:scale-95">
-                <span>Make Clips</span>
+                <span>Start watching</span>
                 <span class="text-[11px]">&rarr;</span>
               </button>
             </div>
@@ -255,7 +229,7 @@
             </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10 flex flex-col justify-between">
               <div>
-                <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Gemini AI Headlines</span>
+                <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Clip titles</span>
                 <span id="drawer-gemini-status" class="text-xs font-mono text-neutral-400">Not configured</span>
               </div>
               <button onclick="openGeminiModal()" class="mt-2 w-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 hover:text-white rounded py-1 px-2 text-[11px] font-medium transition cursor-pointer">
@@ -291,7 +265,7 @@
 
         <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Clips Today</span>
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Saved clips</span>
             <span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
           </div>
           <div id="stat-clips-today" class="text-2xl font-extrabold text-white tracking-tight">0</div>
@@ -299,18 +273,18 @@
 
         <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Spike Multiplier</span>
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Creators</span>
             <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
           </div>
-          <div class="text-2xl font-extrabold text-white tracking-tight">1.82x</div>
+          <div class="text-2xl font-extrabold text-white tracking-tight" id="home-creator-count">–</div>
         </div>
 
         <div class="glass-card glass-card-hover p-4 rounded-2xl flex flex-col gap-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Pending Posts</span>
+            <span class="text-[10px] font-mono text-neutral-400 uppercase tracking-wider">Active jobs</span>
             <span class="w-1.5 h-1.5 rounded-full bg-neutral-500"></span>
           </div>
-          <div class="text-2xl font-extrabold text-white tracking-tight">0</div>
+          <div class="text-2xl font-extrabold text-white tracking-tight" id="job-total">0</div>
         </div>
 
       </div>
@@ -318,7 +292,7 @@
     </div>
 
     <!-- ============================================================== -->
-    <!-- VIEW 2: STREAMER PROFILE & STUDIO (Broadcast Control Room)    -->
+    <!-- VIEW 2: STREAMER PROFILE & STUDIO (Clip studio)    -->
     <!-- ============================================================== -->
     <div id="view-streamer" class="hidden flex-1 flex flex-col overflow-hidden bg-[#070709]">
 
@@ -606,7 +580,7 @@
             <span class="text-xs text-neutral-500 hidden sm:inline">or drop video file</span>
             <button onclick="makeClipsFromAllVideos()"
               class="bg-white text-black font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 hover:bg-neutral-200 transition cursor-pointer">
-              <span>Make Clips</span>
+              <span>Start watching</span>
             </button>
           </div>
         </div>
@@ -929,6 +903,6 @@
   </div>
 
   <!-- TOAST NOTIFICATIONS -->
-  <div id="toast-container" class="fixed bottom-5 right-5 z-[120] flex flex-col gap-2 pointer-events-none"></div>
+  <div role="status" id="toast-container" class="fixed bottom-5 right-5 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 </body>
 </html>
