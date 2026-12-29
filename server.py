@@ -529,7 +529,7 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
             "endpoint": "",
             "api_key": "",
             "model": "rule-based",
-            "description": "Zero network, instant local heuristic viral title engine."
+            "description": "Suggests a title from the transcript or file name on this device."
         }
 
     # Gemini check: starts with AIza or contains googleapis.com or gemini keyword
@@ -2697,16 +2697,17 @@ class AITestRequest(BaseModel):
     provider: Optional[str] = None
     api_link: Optional[str] = None
     gemini_api_key: Optional[str] = None
-    gemini_model: Optional[str] = "gemini-1.5-flash"
-    local_host: Optional[str] = "http://127.0.0.1:11434"
-    local_model: Optional[str] = "gemma2:9b"
-    api_endpoint: Optional[str] = "https://api.openai.com/v1"
+    gemini_model: Optional[str] = None
+    local_host: Optional[str] = None
+    local_model: Optional[str] = None
+    api_endpoint: Optional[str] = None
     api_key: Optional[str] = None
     model: Optional[str] = None
 
 
 @app.post("/api/settings/ai/detect")
 def api_detect_ai(req: AIDetectRequest, user: dict = Depends(get_current_user)):
+    _validate_ai_url(req.api_link)
     detection = parse_and_detect_ai_link(req.api_link)
     return {"status": "ok", "detection": _sanitize_detection(detection)}
 

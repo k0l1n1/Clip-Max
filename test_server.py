@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -56,3 +58,15 @@ def test_headlines_use_transcript_and_respect_saved_title(tmp_path):
     assert server.generate_eye_catching_title("studio", "money", captions) == "HERE'S THE WINNER!"
     captions.with_suffix(".title").write_text("My edit")
     assert server.generate_eye_catching_title("studio", "money", captions) == "MY EDIT"
+
+
+def test_connection_probe_uses_saved_endpoint_and_model(client, monkeypatch):
+    url = "http://127.0.0.1:1234/v1"
+    response = client.post("/api/settings/ai/universal", json={
+        "api_link": url, "model": "demo-local", "validate_connection": False,
+    })
+    assert response.status_code == 200
+    probe = Mock(return_value=(True, "ok"))
+    monkeypatch.setattr(server, "test_openai_compat", probe)
+    assert client.post("/api/settings/ai/test", json={}).status_code == 200
+    probe.assert_called_once_with(url, "lm-studio", "demo-local")
