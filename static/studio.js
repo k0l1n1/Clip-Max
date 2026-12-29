@@ -360,7 +360,7 @@
       document.getElementById('stat-recording').textContent = data.recording_count !== undefined ? data.recording_count : (data.is_running ? "1" : "0");
       document.getElementById('stat-clips-today').textContent = allClipsData.length;
       document.getElementById('home-creator-count').textContent = allCreatorsData.length;
-      document.getElementById('all-videos-count-badge').textContent = allClipsData.length;
+      document.getElementById('all-videos-count-badge').textContent = allSessionsData.length;
       const trashBadge = document.getElementById('trash-count-badge');
       if (trashBadge && data.trash_count !== undefined) {
         trashBadge.textContent = data.trash_count;
@@ -438,7 +438,7 @@
       }
 
       // 3. Chart update
-      if (chartInstance && data.bucket_history?.length && data.active_creator === activeCreator) {
+      if (data.bucket_history?.length && data.active_creator === activeCreator) {
         if (!chartInstance) initChart();
         if (chartInstance) {
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
@@ -463,8 +463,9 @@
       // 4. Log Box
       const logBox = document.getElementById('log-box');
       if (data.logs && data.logs.length > 0) {
+        const stickToEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
         logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
-        logBox.scrollTop = logBox.scrollHeight;
+        if (stickToEnd) logBox.scrollTop = logBox.scrollHeight;
       }
 
       // 5. Sidebar creators list
@@ -992,7 +993,7 @@
                   <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
                 <p class="text-xs text-neutral-400 font-medium truncate mt-1">
-                  ${escapeHtml(session.category)} &bull; ${session.clip_count} clips &bull; Updated ${new Date(session.clips[0].modified * 1000).toLocaleDateString()}
+                  ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; Updated ${new Date(session.clips[0].modified * 1000).toLocaleDateString()}
                 </p>
               </div>
             </div>
@@ -1321,7 +1322,11 @@
     // Universal AI Engine Management (Single Place for All Types)
     // ==========================================================
     let currentAIProvider = 'ollama';
-    let currentAIDetection = null;
+    let settingsRevision = 0;
+    function pendingProvider(pending) {
+      document.getElementById('btn-universal-save').disabled = pending;
+      document.getElementById('btn-detect-test').disabled = pending;
+    }
     let hasSavedAISecret = false;
     let detectDebounceTimer = null;
 
@@ -1336,6 +1341,9 @@
     function closeGeminiModal() {
       const modal = document.getElementById('modal-gemini-key');
       if (modal) modal.classList.add('hidden');
+      clearTimeout(detectDebounceTimer);
+      settingsRevision++;
+      document.getElementById('modal-input-universal-link').value = '';
     }
 
     function clearUniversalInput() {
@@ -1367,56 +1375,42 @@
       if (type === 'ollama') {
         inp.value = 'http://127.0.0.1:11434';
       } else if (type === 'gemini') {
-        inp.value = 'https://generativelanguage.googleapis.com';
+        inp.value = '';
+        inp.placeholder = 'Paste a Google Gemini API key';
+        pendingProvider(true);
         inp.focus();
         inp.select();
+        return;
       } else if (type === 'lmstudio') {
         inp.value = 'http://127.0.0.1:1234/v1';
       } else if (type === 'openrouter') {
         inp.value = 'https://openrouter.ai/api/v1';
       } else if (type === 'builtin') {
-        inp.value = '';
+        inp.value = 'builtin';
       }
       onUniversalLinkInput(inp.value);
     }
 
     function onUniversalLinkInput(val) {
+      pendingProvider(true);
+      settingsRevision++;
       clearTimeout(detectDebounceTimer);
-      detectDebounceTimer = setTimeout(async () => {
-        await runClientAIDetection(val.trim());
-      }, 150);
+      detectDebounceTimer = setTimeout(() => runClientAIDetection(val.trim()), 250);
     }
 
     async function runClientAIDetection(val) {
+      const revision = settingsRevision;
       try {
-        const res = await fetch('/api/settings/ai/detect', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ api_link: val })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          renderDetectionUI(data.detection);
-        }
-      } catch (e) {
-        const isOllama = val.includes(':11434') || val.toLowerCase().includes('ollama');
-        const isGemini = val.startsWith('AIza') || val.includes('googleapis.com') || (val.toLowerCase().includes('gemini') && !val.startsWith('http'));
-        const isOffline = !val || val.toLowerCase() === 'builtin';
-
-        renderDetectionUI({
-          provider: isOffline ? 'builtin' : (isOllama ? 'ollama' : (isGemini ? 'gemini' : 'openai_compat')),
-          type_label: isOffline ? 'Built-in Offline Engine' : (isOllama ? 'Local Ollama LLM' : (isGemini ? 'Google Gemini Cloud' : 'OpenAI / Custom')),
-          type_badge: isOffline ? 'OFFLINE' : (isOllama ? 'LOCAL' : (isGemini ? 'GEMINI' : 'API')),
-          color: isOffline ? 'neutral' : (isOllama ? 'emerald' : (isGemini ? 'indigo' : 'sky')),
-          endpoint: val,
-          model: isOllama ? 'gemma2:9b' : (isGemini ? 'gemini-1.5-flash' : 'default'),
-          description: isOffline ? 'Zero network, instant rule-based viral title generation.' : `Target link detected: ${val}`
-        });
+        const data = await postAction('/api/settings/ai/detect', {api_link: val});
+        if (revision === settingsRevision) renderDetectionUI(data.detection);
+      } catch (error) {
+        if (revision === settingsRevision) showToast('Could not detect the provider. Check the endpoint.', 'warning');
       }
     }
 
     function renderDetectionUI(det) {
-      currentAIDetection = det;
+      pendingProvider(false);
+
       const title = document.getElementById('detect-provider-title');
       const badge = document.getElementById('detect-provider-badge');
       const desc = document.getElementById('detect-provider-desc');
@@ -1454,49 +1448,38 @@
       if (chip) chip.textContent = det.type_badge || det.provider.toUpperCase();
       if (pill) pill.textContent = `Type: ${det.type_label}`;
 
-      if (modelSelect) {
-        if (det.provider === 'ollama') {
-          if (det.models && det.models.length > 0) {
-            modelSelect.innerHTML = det.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)} (Installed Local)</option>`).join('');
-            if (modelCount) modelCount.textContent = `${det.models.length} Local Model(s)`;
-          } else {
-            modelSelect.innerHTML = `<option value="gemma2:9b" selected>gemma2:9b (Installed Local)</option>`;
-            if (modelCount) modelCount.textContent = "1 Model Installed";
-          }
-        } else if (det.provider === 'gemini') {
-          modelSelect.innerHTML = `
-            <option value="gemini-1.5-flash" selected>gemini-1.5-flash (Fast & High Limit)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash (Next-Gen Flash)</option>
-            <option value="gemini-1.5-pro">gemini-1.5-pro (Advanced Reasoning)</option>
-          `;
-          if (modelCount) modelCount.textContent = "Google Cloud";
-        } else if (det.provider === 'openai_compat') {
-          modelSelect.innerHTML = `
-            <option value="${escapeHtml(det.model || 'gpt-4o-mini')}" selected>${escapeHtml(det.model || 'gpt-4o-mini')} (Default)</option>
-            <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct</option>
-            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-            <option value="local-model">local-model (LM Studio)</option>
-          `;
-          if (modelCount) modelCount.textContent = "OpenAI Compatible";
-        } else {
-          modelSelect.innerHTML = `<option value="rule-based" selected>Rule-Based Offline Heuristics</option>`;
-          if (modelCount) modelCount.textContent = "Zero Network";
-        }
-      }
+      const builtin = det.provider === 'builtin';
+      const models = [...new Set([det.model, ...(det.models || [])].filter(Boolean))];
+      if (builtin) models.splice(0, models.length, 'rule-based');
+      modelSelect.replaceChildren(...models.map(name => new Option(builtin ? 'Transcript or file name' : name, name)));
+      const custom = document.getElementById('universal-custom-model');
+      custom.value = '';
+      custom.classList.add('hidden');
+      if (!builtin) modelSelect.add(new Option('Enter model name…', '__custom__'));
+      modelSelect.disabled = builtin;
+      modelCount.textContent = builtin ? 'On device' : 'Provider model';
+      onModelSelectChange(modelSelect.value);
     }
 
-    function onModelSelectChange(val) {
-      // Optional model change listener
+    function onModelSelectChange(value) {
+      const custom = document.getElementById('universal-custom-model');
+      custom.classList.toggle('hidden', value !== '__custom__');
+      if (value === '__custom__') custom.focus();
+    }
+
+    function selectedModel() {
+      const value = document.getElementById('universal-select-model').value;
+      return value === '__custom__' ? document.getElementById('universal-custom-model').value.trim() : value;
     }
 
     async function testUniversalAI() {
       const inp = document.getElementById('modal-input-universal-link');
-      const modelSelect = document.getElementById('universal-select-model');
       const fb = document.getElementById('universal-feedback');
       const btn = document.getElementById('btn-detect-test');
 
       const rawLink = inp ? inp.value.trim() : '';
-      const model = modelSelect ? modelSelect.value : '';
+      const model = selectedModel();
+      if (!model) return showToast('Enter a model name.', 'warning');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
       fb.textContent = "Testing connection to API link/endpoint...";
@@ -1530,16 +1513,16 @@
 
     async function saveUniversalAI(overrideLink = null) {
       const inp = document.getElementById('modal-input-universal-link');
-      const modelSelect = document.getElementById('universal-select-model');
       const fb = document.getElementById('universal-feedback');
       const saveBtn = document.getElementById('btn-universal-save');
 
       const typedLink = inp ? inp.value.trim() : '';
       const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
-      const model = modelSelect ? modelSelect.value : '';
+      const model = overrideLink === 'builtin' ? 'rule-based' : selectedModel();
+      if (!model) return showToast('Enter a model name.', 'warning');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
-      fb.textContent = "Connecting and saving AI engine...";
+      fb.textContent = "Saving title settings…";
       fb.classList.remove('hidden');
       if (saveBtn) saveBtn.disabled = true;
 
@@ -1557,11 +1540,9 @@
         if (res.ok) {
           fb.className = "p-3 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
           fb.textContent = "✓ " + data.message;
-          if (inp && hasSavedAISecret && rawLink !== 'builtin') {
-            inp.value = '';
-          }
-          loadAISettings();
-          setTimeout(() => closeGeminiModal(), 1100);
+          closeGeminiModal();
+          showToast('Title settings saved.', 'success');
+          pollStatus();
         } else {
           fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
           fb.textContent = "✕ " + (data.detail || "Failed to save AI configuration");
@@ -1575,8 +1556,6 @@
     }
 
     async function resetToBuiltin() {
-      hasSavedAISecret = false;
-      clearUniversalInput();
       await saveUniversalAI('builtin');
     }
 
@@ -1615,11 +1594,14 @@
     }
 
     async function loadAISettings() {
+      pendingProvider(true);
+      const revision = ++settingsRevision;
       try {
         const res = await fetch('/api/settings/ai');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error('Could not load saved title settings.');
         const data = await res.json();
         
+        if (settingsRevision !== revision) return;
         currentAIProvider = data.provider || 'ollama';
         hasSavedAISecret = Boolean(data.has_saved_secret);
 
@@ -1628,13 +1610,15 @@
           if (hasSavedAISecret) {
             inp.value = '';
             inp.placeholder = `Saved: ${data.masked_link || '••••••••'} (paste new key to replace)`;
-          } else if (!inp.value && data.masked_link) {
-            inp.value = data.masked_link;
+          } else {
+            inp.value = data.provider === 'builtin' ? '' : data.masked_link || '';
+            inp.placeholder = 'Paste an API key or local endpoint';
           }
         }
 
         if (data.detection) {
-          renderDetectionUI(data.detection);
+          const saved = {gemini: data.gemini_model, ollama: data.local_model, openai_compat: data.model};
+          renderDetectionUI({...data.detection, model: saved[data.provider] || data.detection.model});
         } else if (data.masked_link) {
           runClientAIDetection(data.masked_link);
         }
@@ -1645,7 +1629,7 @@
         
         updateAISummaryBadges(currentAIProvider, label, hasSavedAISecret || data.gemini_has_key || (data.masked_link && data.masked_link.length > 5));
       } catch (err) {
-        console.error("AI settings load error:", err);
+        if (settingsRevision === revision) reportError(err);
       }
     }
 
@@ -1785,6 +1769,7 @@
           const m = document.getElementById(id);
           if (m && !m.classList.contains('hidden')) {
             if (id === 'modal-review-player' && typeof closeReviewModal === 'function') closeReviewModal();
+            else if (id === 'modal-gemini-key') closeGeminiModal();
             else m.classList.add('hidden');
           }
         });
@@ -1804,7 +1789,6 @@
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
-      loadAISettings();
       pollStatus();
       if (!statusPollHandle) {
         statusPollHandle = setInterval(() => { if (!polling) pollStatus(); }, 1500);

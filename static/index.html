@@ -29,13 +29,10 @@
         <div class="flex flex-col">
           <div class="flex items-center gap-1.5">
             <span class="font-bold text-white text-sm tracking-tight">Clip Max</span>
-            <span class="text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">PRO</span>
           </div>
           <span class="text-[10px] font-mono text-neutral-500">Broadcast Suite</span>
         </div>
       </div>
-      <div class="flex items-center gap-1.5">
-              </div>
     </div>
 
     <!-- Home Button -->
@@ -50,7 +47,7 @@
       class="w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10">
       <div class="flex items-center gap-3">
         <svg class="w-4 h-4 fill-neutral-400" viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>
-        <span>All Sessions</span>
+        <span>Sessions</span>
       </div>
       <span id="all-videos-count-badge" class="font-mono text-[10px] bg-white/10 text-neutral-200 font-bold px-2 py-0.5 rounded-md border border-white/10">0</span>
     </button>
@@ -69,7 +66,6 @@
     <div class="pt-2 space-y-2">
       <div class="px-2 text-neutral-400 text-[10px] font-bold tracking-wider uppercase flex items-center justify-between">
         <span>Creators</span>
-        <span class="text-[9px] font-mono text-neutral-500">DVR MULTI</span>
       </div>
 
       <!-- Dynamic Creators List -->
@@ -88,18 +84,17 @@
     <!-- Recordings Folder Shortcut (Outside App Directory on Desktop) -->
     <div class="pt-3 border-t border-white/[0.06] space-y-1.5">
       <button onclick="openRecordingsFolder()"
-        title="Open Recordings folder on Desktop in Windows Explorer"
+        title="Open the clips folder on the studio computer"
         class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/15 transition flex items-center justify-between cursor-pointer group">
         <div class="flex items-center gap-2">
           <svg class="w-3.5 h-3.5 fill-neutral-400 group-hover:fill-white transition" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>
-          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Recordings</span>
+          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Clips folder</span>
         </div>
-        <span class="text-[9px] font-mono text-neutral-400 uppercase font-semibold">DESKTOP</span>
       </button>
 
       <!-- Gemini AI Key Shortcut -->
       <button onclick="openGeminiModal()"
-        title="Configure Google Gemini API key for AI viral titles"
+        title="Configure clip titles"
         class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-indigo-500/30 transition flex items-center justify-between cursor-pointer group">
         <div class="flex items-center gap-2">
           <svg class="w-3.5 h-3.5 fill-indigo-400 group-hover:fill-indigo-300 transition" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
@@ -130,10 +125,10 @@
         <div class="flex items-center gap-2.5 flex-wrap">
           <!-- Gemini AI Key Button -->
           <button onclick="openGeminiModal()" id="btn-top-gemini"
-            title="Configure Gemini API Key for viral title generation"
+            title="Configure clip titles"
             class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer">
             <svg class="w-3.5 h-3.5 fill-indigo-400" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
-            <span id="top-gemini-label">Add Gemini Key</span>
+            <span id="top-gemini-label">Title settings</span>
           </button>
 
           <a href="https://github.com/k0l1n1/Clip-Max" target="_blank"
@@ -550,7 +545,10 @@
     <!-- ============================================================== -->
     <div id="view-all-videos" class="hidden flex-1 overflow-y-auto custom-scroll bg-[#070709] text-white p-6 md:p-8 flex flex-col gap-6 hero-glow">
 
-      <!-- Top Input Card with Options & Drop support -->
+      <div class="library-heading">
+        <h1>Sessions</h1>
+        <p>Review clips by creator, trim a copy or export with captions.</p>
+      </div>
       <div id="all-drop-zone"
         class="glass-card rounded-2xl p-4 flex flex-col gap-3 shadow-xl border border-white/10">
         
@@ -712,7 +710,7 @@
   </div>
 
   <!-- MODAL: + New Creator -->
-  <div id="modal-new-creator" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="modal-new-creator" role="dialog" aria-modal="true" aria-label="Add creator" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-3.5">
       <div class="flex items-center justify-between border-b border-neutral-800 pb-2.5">
         <h3 class="font-bold text-sm text-white">Add New Creator</h3>
@@ -743,14 +741,14 @@
       </div>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800">
-        <button aria-label="Close dialog" onclick="closeNewCreatorModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-white transition cursor-pointer">Cancel</button>
+        <button onclick="closeNewCreatorModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-white transition cursor-pointer">Cancel</button>
         <button onclick="submitNewCreator()" class="bg-white hover:bg-neutral-200 text-black font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer">Add Creator</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL: Universal AI Engine (Single Place for All API Links & Keys) -->
-  <div id="modal-gemini-key" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+  <div id="modal-gemini-key" role="dialog" aria-modal="true" aria-label="Clip title settings" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
     <div class="bg-[#0f1015] border border-white/15 rounded-3xl p-6 w-full max-w-lg shadow-2xl space-y-4">
       
       <!-- Modal Header -->
@@ -773,9 +771,9 @@
       <!-- SINGLE UNIVERSAL INPUT -->
       <div class="space-y-2">
         <label class="block font-semibold text-xs text-neutral-300 flex items-center justify-between">
-          <span>API Link, Key, or Local Host URL</span>
+          <span>API key or endpoint</span>
           <span id="universal-active-pill" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-neutral-400">
-            Auto-Detects All Types
+            Provider
           </span>
         </label>
 
@@ -783,7 +781,7 @@
           <div class="absolute left-3.5 text-neutral-500 pointer-events-none" id="universal-input-icon">
             <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"/></svg>
           </div>
-          <input id="modal-input-universal-link" type="text"
+          <input id="modal-input-universal-link" aria-label="API key or endpoint" type="password" autocomplete="off"
             oninput="onUniversalLinkInput(this.value)"
             placeholder="Paste Gemini key (AIza...), Ollama URL (http://127.0.0.1:11434), OpenAI, or Groq..."
             class="w-full bg-black/80 border border-white/15 rounded-xl pl-10 pr-24 py-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-indigo-400 font-mono transition shadow-inner" />
@@ -791,7 +789,7 @@
             <button type="button" onclick="pasteFromClipboard()" class="text-[10px] font-bold text-neutral-300 hover:text-white px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 cursor-pointer transition border border-white/10">
               PASTE
             </button>
-            <button type="button" onclick="clearUniversalInput()" class="text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear input">
+            <button type="button" aria-label="Clear key or endpoint" onclick="clearUniversalInput()" class="text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear input">
               &times;
             </button>
           </div>
@@ -837,7 +835,7 @@
           </button>
           <button type="button" onclick="fillPresetLink('openrouter')"
             class="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>🚀 OpenRouter / Groq</span>
+            <span>🚀 OpenRouter</span>
           </button>
           <button type="button" onclick="fillPresetLink('builtin')"
             class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
@@ -849,7 +847,7 @@
       <!-- DYNAMIC MODEL SELECTION -->
       <div id="universal-model-container" class="space-y-1.5">
         <div class="flex items-center justify-between text-xs">
-          <label class="font-medium text-neutral-300">Target Model</label>
+          <label class="font-medium text-neutral-300" for="universal-select-model">Target model</label>
           <span id="model-count-label" class="text-[10px] font-mono text-neutral-400">Auto-Detected</span>
         </div>
         <div class="flex items-center gap-2">
@@ -857,7 +855,7 @@
             class="w-full bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-indigo-400 cursor-pointer font-mono">
             <option value="gemma2:9b">gemma2:9b (Installed Local)</option>
           </select>
-          <input id="universal-custom-model" type="text" placeholder="Or custom model name..."
+          <input aria-label="Custom model name" id="universal-custom-model" type="text" placeholder="Or custom model name..."
             class="hidden w-1/2 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono" />
         </div>
       </div>
@@ -868,7 +866,7 @@
       <!-- ACTION FOOTER -->
       <div class="flex items-center justify-between pt-3 border-t border-white/10">
         <button type="button" onclick="resetToBuiltin()" class="text-xs text-neutral-400 hover:text-rose-400 font-medium transition cursor-pointer">
-          Reset to Built-in Offline
+          Use offline titles
         </button>
         <div class="flex items-center gap-2">
           <button type="button" onclick="closeGeminiModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer">
@@ -876,7 +874,7 @@
           </button>
           <button type="button" onclick="saveUniversalAI()" id="btn-universal-save"
             class="bg-white hover:bg-neutral-200 text-black font-bold px-5 py-2 rounded-xl text-xs transition cursor-pointer shadow-lg hover:shadow-white/20">
-            Save & Connect
+            Save settings
           </button>
         </div>
       </div>
@@ -886,7 +884,7 @@
 
 
   <!-- TRASH & RECOVERY MODAL -->
-  <div id="modal-trash" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="modal-trash" role="dialog" aria-modal="true" aria-label="Trash" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
         <div>
