@@ -157,3 +157,9 @@ npm ci
 npm run build
 node --check static/studio.js
 ```
+
+---
+
+## 📄 License
+
+Clip Max is licensed under the [MIT License](LICENSE).
