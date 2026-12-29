@@ -56,11 +56,13 @@ Or launch the visual web dashboard:
 ## 🌐 Web Studio Dashboard
 
 Open **[http://localhost:8000](http://localhost:8000)** in your browser:
-- 📺 **Watch live streams** with embedded Twitch & YouTube players.
-- 📈 **Real-time chat frequency timeline** tracking message velocity, rolling 3-min median, and spike thresholds.
-- ✂️ **Manual "Cut Clip Now" button**: Instantly cut the last 30 seconds on demand.
-- 📱 **Integrated 9:16 vertical video player**: Play clips directly in the browser and download `.mp4` and `.srt` subtitles.
-- ⚙️ **One-click Start / Stop controls** for any Twitch or YouTube stream.
+- 📺 **Multi-Creator Live Hub**: Track multiple Twitch, YouTube, and Kick creators concurrently with a shared live-status checker that pauses external polling when idle.
+- 📈 **Real-Time Chat Velocity Radar**: Live 10-second message frequency chart with rolling 3-minute median and `1.82x` spike threshold.
+- ✂️ **Manual Clipping & Custom Segments**: Instant **Cut Clip Now (30s)** button plus **Point A → Point B** custom segment recording.
+- 🎬 **9:16 Layouts & In-Browser Editor**: Choose between **Blurred 9:16** and **Split-Screen (Facecam + Gameplay)** layouts, trim clips with synchronized `.srt` shifting, and export `.mp4` files with **burned-in captions & headlines**.
+- 📤 **Video Upload & Background Job Queue**: Drag-and-drop or upload local videos (up to 250 MB) for 9:16 conversion + Whisper transcription with live background job progress.
+- 🤖 **Universal AI Title Engine**: Configure **Google Gemini**, **Local Ollama**, **OpenAI-compatible / LM Studio**, or the **Built-in Offline Engine** from a single settings flow.
+- 🗑️ **Trash Recovery & Auto-Cleanup**: Deleted clips go to Trash for recovery, and expired raw recordings/exports/trash are cleaned automatically (`24h` / `7d` defaults).
 
 ---
 
