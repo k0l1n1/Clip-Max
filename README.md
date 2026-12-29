@@ -21,7 +21,8 @@ Keep credentials out of Git. Rotate any key previously committed in a local sett
 
 ## Command line
 
-With a single command:
+Activate your Python environment or set `PYTHON` to its interpreter path. Use a Twitch channel name, a Twitch URL or a YouTube Live video URL. For Kick, open the web studio and paste a channel URL. Kick supports manual recording only.
+
 ```bash
 # In Git Bash / Linux / macOS
 ./watch.sh <twitch_channel_or_youtube_url>
@@ -147,6 +148,18 @@ python -m pytest -q
 ```
 
 For the integration checks, start a disposable studio instance from a separate checkout and run `python test_api_integration.py`. Set `CLIP_MAX_TEST_URL` if using a different port. These checks create accounts and exercise cleanup and deletion operations.
+
+### Browser checks
+
+With the runtime dependencies and FFmpeg installed, run
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+python checks/studio.py
+```
+
+The check launches a temporary copy of the studio and generates a short test video. It exercises custom model settings, upload, title editing, trimming, export, trash recovery, invalid stream input and responsive layouts. It simulates a missing Whisper installation to check the fallback. Live streams, AI generation and transcription need separate tests.
 
 ### Updating the interface
 
