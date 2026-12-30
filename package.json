@@ -3,7 +3,7 @@
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",
     "chart.js": "^4.5.1",
-    "tailwindcss": "^3.4.17"
+    "tailwindcss": "^4.3.5"
   },
   "scripts": {
     "build": "node build.mjs && tailwindcss --content ./static/index.html,./static/studio.js -o static/vendor/utilities.css --minify"
