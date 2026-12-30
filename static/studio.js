@@ -7,6 +7,9 @@
     let allClipsData = [];
     let allCreatorsData = [];
 
+    const theme = getComputedStyle(document.documentElement);
+    const chartColor = name => theme.getPropertyValue('--' + name).trim();
+
     function initChart() {
       const canvas = document.getElementById('chatChart');
       if (!canvas) return;
@@ -20,8 +23,8 @@
               type: 'bar',
               label: 'Messages',
               data: [],
-              backgroundColor: 'rgba(255, 255, 255, 0.85)',
-              borderColor: 'rgba(255, 255, 255, 1)',
+              backgroundColor: chartColor('bloom'),
+              borderColor: chartColor('petal'),
               borderWidth: 1,
               borderRadius: 4,
               order: 2
@@ -30,7 +33,7 @@
               type: 'line',
               label: '3m Median',
               data: [],
-              borderColor: 'rgba(212, 212, 216, 0.9)',
+              borderColor: chartColor('secondary'),
               borderWidth: 2,
               pointRadius: 0,
               fill: false,
@@ -41,7 +44,7 @@
               type: 'line',
               label: 'Threshold',
               data: [],
-              borderColor: 'rgba(255, 255, 255, 0.45)',
+              borderColor: chartColor('orchid'),
               borderWidth: 2,
               borderDash: [5, 5],
               pointRadius: 0,
@@ -57,14 +60,14 @@
           animation: false,
           scales: {
             x: {
-              grid: { color: 'rgba(255, 255, 255, 0.05)' },
-              ticks: { color: '#a1a1aa', font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 }
+              grid: { color: chartColor('control') },
+              ticks: { color: chartColor('muted'), font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 }
             },
             y: {
               beginAtZero: true,
               suggestedMax: 8,
-              grid: { color: 'rgba(255, 255, 255, 0.05)' },
-              ticks: { color: '#a1a1aa', font: { size: 10 }, precision: 0 }
+              grid: { color: chartColor('control') },
+              ticks: { color: chartColor('muted'), font: { size: 10 }, precision: 0 }
             }
           },
           plugins: { legend: { display: false } }
@@ -91,8 +94,8 @@
       const homeBtn = document.getElementById('nav-btn-home');
       const allBtn = document.getElementById('nav-btn-all');
 
-      const activeBtnClass = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer";
-      const inactiveBtnClass = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10";
+      const activeBtnClass = "w-full nav-selected font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_var(--glow)] transition cursor-pointer";
+      const inactiveBtnClass = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-paper/[0.06] hover:border-paper/10";
 
       if (viewName === 'HOME') {
         homeView.classList.remove('hidden');
@@ -102,7 +105,7 @@
       } else if (viewName === 'STREAMER') {
         homeView.classList.add('hidden');
         streamerView.classList.remove('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
+        homeBtn.className = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-paper/[0.06]";
         allBtn.className = inactiveBtnClass;
 
         if (creatorData) {
@@ -115,8 +118,8 @@
         const allVideosView = document.getElementById('view-all-videos');
         if (allVideosView) allVideosView.classList.remove('hidden');
 
-        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
-        allBtn.className = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)]";
+        homeBtn.className = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-paper/[0.06]";
+        allBtn.className = "w-full nav-selected font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_var(--glow)]";
         activeCreator = 'ALL';
         renderAllVideosView();
       }
@@ -271,10 +274,10 @@
     // Drag and Drop handling on Home Card
     for (const dropZone of document.querySelectorAll('#drop-zone, #all-drop-zone')) {
       ['dragenter', 'dragover'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-accent/70', 'bg-accent/10'); });
       });
       ['dragleave', 'drop'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('ring-2', 'ring-accent/70', 'bg-accent/10'); });
       });
       dropZone.addEventListener('drop', (e) => {
         const dt = e.dataTransfer;
@@ -331,22 +334,22 @@
       const activeCount = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
       if (countEl) countEl.textContent = activeCount > 0 ? `${activeCount} running` : jobs.some(j => j.status === 'error') ? 'Check errors' : jobs.some(j => j.status === 'warning') ? 'Check warnings' : 'Completed';
       list.innerHTML = jobs.map(j => {
-        const badgeColor = j.status === 'warning' ? 'text-amber-300 border-amber-400' : j.status === 'error'
-          ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
+        const badgeColor = j.status === 'warning' ? 'text-caution border-caution' : j.status === 'error'
+          ? 'text-danger bg-danger/10 border-danger/30'
           : (j.status === 'done'
-            ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
-            : 'text-indigo-300 bg-indigo-500/10 border-indigo-500/30');
-        const fillColor = j.status === 'error' ? 'bg-rose-500' : (j.status === 'done' ? 'bg-emerald-500' : 'bg-indigo-500');
+            ? 'text-positive bg-positive/10 border-positive/30'
+            : 'text-petal bg-accent/10 border-accent/30');
+        const fillColor = j.status === 'error' ? 'bg-danger' : (j.status === 'done' ? 'bg-positive' : 'bg-accent');
         return `
           <div class="space-y-1">
             <div class="flex items-center justify-between text-xs gap-2">
-              <span class="font-medium text-white truncate">${escapeHtml(j.label)}</span>
+              <span class="font-medium text-paper truncate">${escapeHtml(j.label)}</span>
               <div class="flex items-center gap-2 shrink-0">
-                <span class="text-[10px] text-neutral-400 font-mono">${escapeHtml(j.message || '')}</span>
+                <span class="text-[10px] text-secondary font-mono">${escapeHtml(j.message || '')}</span>
                 <span class="text-[9px] font-mono px-1.5 py-0.5 rounded border uppercase ${badgeColor}">${escapeHtml(j.status)} ${j.progress}%</span>
               </div>
             </div>
-            <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div class="w-full h-1.5 rounded-full bg-paper/10 overflow-hidden">
               <div class="h-full ${fillColor} transition-all duration-300" style="width: ${Number(j.progress) || 0}%"></div>
             </div>
           </div>
@@ -431,22 +434,22 @@
         timer.textContent = '—';
         liveDot.className = 'hidden';
       } else if (isCurRecording) {
-        streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-red-950/80 text-red-200 border border-red-800 shadow-sm";
-        streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span><span class="font-bold">RECORDING #${escapeHtml(activeCreator)}</span>`;
+        streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-wine/80 text-danger border border-live shadow-sm";
+        streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-danger animate-ping"></span><span class="font-bold">RECORDING #${escapeHtml(activeCreator)}</span>`;
         btnStart.classList.add('hidden');
         btnStop.classList.remove('hidden');
-        liveDot.className = "w-2 h-2 rounded-full bg-red-500 animate-pulse";
+        liveDot.className = "w-2 h-2 rounded-full bg-danger animate-pulse";
 
         const hrs = String(Math.floor(elapsed / 3600)).padStart(2, '0');
         const mins = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
         const secs = String(elapsed % 60).padStart(2, '0');
         timer.textContent = `${hrs}:${mins}:${secs}`;
       } else {
-        streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-neutral-900 text-neutral-400 border border-neutral-800";
-        streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-neutral-600"></span><span>Standby</span>`;
+        streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-well text-secondary border border-control";
+        streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-edge"></span><span>Standby</span>`;
         btnStart.classList.remove('hidden');
         btnStop.classList.add('hidden');
-        liveDot.className = "w-2 h-2 rounded-full bg-neutral-600";
+        liveDot.className = "w-2 h-2 rounded-full bg-edge";
         timer.textContent = "00:00:00";
       }
 
@@ -484,7 +487,7 @@
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
           chartInstance.data.datasets[0].data = data.bucket_history.map(b => b.count);
           chartInstance.data.datasets[0].backgroundColor = data.bucket_history.map(b => 
-            b.is_spike ? 'rgba(255, 255, 255, 1)' : (b.is_live ? 'rgba(212, 212, 216, 0.95)' : 'rgba(255, 255, 255, 0.8)')
+            b.is_spike ? chartColor('petal') : (b.is_live ? chartColor('accent') : chartColor('bloom'))
           );
           chartInstance.data.datasets[1].data = data.bucket_history.map(b => b.median);
           chartInstance.data.datasets[2].data = data.bucket_history.map(b => b.threshold);
@@ -528,15 +531,15 @@
       if (!container) return;
 
       if (!creators || creators.length === 0) {
-        container.innerHTML = `<div class="text-xs text-neutral-500 px-3 py-2">No creators yet.</div>`;
+        container.innerHTML = `<div class="text-xs text-muted px-3 py-2">No creators yet.</div>`;
         return;
       }
 
       container.innerHTML = creators.map(c => {
         const isSelected = (currentView === 'STREAMER' && (activeCreator || '').toLowerCase() === c.name.toLowerCase());
         const activeClass = isSelected
-          ? 'bg-white/10 text-white shadow-[0_0_15px_rgba(255,255,255,0.08)] border border-white/15'
-          : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
+          ? 'nav-selected text-paper shadow-[0_0_15px_var(--glow)] border border-paper/15'
+          : 'text-secondary hover:text-paper hover:bg-paper/[0.04] border border-transparent';
 
         return `
           <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
@@ -544,36 +547,36 @@
             <div class="flex items-center gap-2.5 overflow-hidden">
               <div class="relative shrink-0">
                 <img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
-                  class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
+                  class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-danger ring-2 ring-danger animate-pulse' : (c.is_live ? 'border-danger ring-2 ring-danger/40' : 'border-control')}" />
                 ${c.is_recording ? `
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-danger border border-ink rounded-full animate-ping"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-danger border border-ink rounded-full"></span>
                 ` : (c.is_live ? `
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full animate-ping"></span>
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-live border border-ink rounded-full animate-ping"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-live border border-ink rounded-full"></span>
                 ` : '')}
               </div>
               <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${c.is_custom_recording ? `
-                <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
+                <span class="bg-control text-copy font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-line" title="Custom recording in progress">
                   REC-SEG
                 </span>
               ` : ''}
               ${c.is_recording ? `
-                <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording & clipping in progress">
+                <span class="bg-live text-paper font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording & clipping in progress">
                   REC
                 </span>
               ` : (c.is_live ? `
-                <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
+                <span class="bg-live text-paper font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-danger/50">
                   LIVE
                 </span>
               ` : '')}
-              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
+              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-secondary bg-paper/5 border border-paper/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
               <button onclick="event.stopPropagation(); removeCreator(${handlerArgument(c.name)})"
                 title="Remove creator"
-                class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+                class="opacity-0 group-hover:opacity-100 p-1 hover:text-danger text-muted rounded transition cursor-pointer">
                 <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -617,22 +620,22 @@
       if (countBadge) countBadge.textContent = filtered.length;
 
       if (filtered.length === 0) {
-        clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${escapeHtml(activeCreator || 'this creator')}.</div>`;
+        clipsList.innerHTML = `<div class="text-center py-6 text-xs text-muted">No clips found for ${escapeHtml(activeCreator || 'this creator')}.</div>`;
         return;
       }
 
       clipsList.innerHTML = filtered.map(c => `
         <div onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
-          class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
+          class="p-2.5 rounded-lg border border-control/80 hover:border-edge bg-panel hover:bg-well transition flex items-center justify-between cursor-pointer group text-left">
           <div class="truncate pr-2">
-            <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${escapeHtml(c.name)}</div>
-            <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${escapeHtml(c.streamer)} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
+            <div class="text-xs font-medium text-copy truncate group-hover:text-paper">${escapeHtml(c.name)}</div>
+            <div class="text-[10px] text-muted font-mono mt-0.5">${escapeHtml(c.streamer)} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-copy font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+            <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-danger text-muted rounded transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
-            <span class="text-xs text-neutral-500 group-hover:text-white font-mono transition">&rarr;</span>
+            <span class="text-xs text-muted group-hover:text-paper font-mono transition">&rarr;</span>
           </div>
         </div>
       `).join('');
@@ -744,9 +747,9 @@
       player.loop = isLooping;
       const btn = document.getElementById('btn-player-loop');
       if (isLooping) {
-        btn.className = "text-white font-bold transition p-1 cursor-pointer scale-110";
+        btn.className = "text-paper font-bold transition p-1 cursor-pointer scale-110";
       } else {
-        btn.className = "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
+        btn.className = "text-secondary hover:text-paper transition p-1 cursor-pointer";
       }
     }
 
@@ -1015,9 +1018,9 @@
       document.getElementById('library-total').textContent = '';
       if (!allSessionsData || allSessionsData.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-16 glass-card rounded-2xl border border-white/10">
-            <p class="text-sm font-semibold text-white">No recorded broadcast sessions yet.</p>
-            <p class="text-xs text-neutral-500 mt-1">Paste a stream link above or start monitoring creators to generate clips.</p>
+          <div class="text-center py-16 glass-card rounded-2xl border border-paper/10">
+            <p class="text-sm font-semibold text-paper">No recorded broadcast sessions yet.</p>
+            <p class="text-xs text-muted mt-1">Paste a stream link above or start monitoring creators to generate clips.</p>
           </div>
         `;
         return;
@@ -1025,49 +1028,49 @@
 
       const matches = filteredSessions();
       if (!matches.length) {
-        container.innerHTML = '<p class="text-sm text-neutral-400">No matches. Try another filter or search.</p>';
+        container.innerHTML = '<p class="text-sm text-secondary">No matches. Try another filter or search.</p>';
         return;
       }
       container.innerHTML = matches.map(session => `
-        <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
+        <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-paper/10">
           
           <!-- Session Header Card (Cinematic Studio Header) -->
-          <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
+          <div class="bg-ink/50 rounded-2xl border border-paper/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
-              <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
+              <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-well overflow-hidden shrink-0 shadow-md cursor-pointer group border border-paper/10"
                    onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0]?.url || '')}, ${handlerArgument(session.recording_url ? '' : session.clips[0]?.srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0]?.headline || session.title)})">
                 <img loading="lazy" decoding="async" src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
-                  <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
+                  <span class="absolute top-1.5 left-1.5 bg-live text-paper font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-danger/50">
                     LIVE
                   </span>
                 ` : ''}
-                <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
+                <span class="absolute bottom-1 right-1 bg-ink/85 text-paper font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-paper/10">
                   ${session.recording_url ? session.duration : session.clips[0]?.duration_str || 'Finalizing'}
                 </span>
-                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
+                <div class="absolute inset-0 bg-ink/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-paper text-xs font-bold">
                   ▶ Review
                 </div>
               </div>
               <div class="overflow-hidden">
                 <div class="flex items-center gap-2.5 truncate">
                   ${session.is_live ? `
-                    <span class="bg-[#ef233c] text-white font-black text-[10px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow animate-pulse shrink-0 border border-red-400/50">
+                    <span class="bg-live text-paper font-black text-[10px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow animate-pulse shrink-0 border border-danger/50">
                       LIVE
                     </span>
                   ` : ''}
-                  <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
+                  <h3 class="font-black text-sm md:text-base text-paper truncate">${escapeHtml(session.title)}</h3>
                 </div>
-                <p class="text-xs text-neutral-400 font-medium truncate mt-1">
+                <p class="text-xs text-secondary font-medium truncate mt-1">
                   ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; ${session.clips.length ? 'Updated ' + new Date(session.clips[0].modified * 1000).toLocaleDateString() : 'Recording'}
                 </p>
               </div>
             </div>
 
             <!-- Header Action Icons -->
-            <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
-              ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-neutral-300">Download recording</a>` : ''}
-              <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
+            <div class="flex items-center gap-2.5 text-secondary shrink-0">
+              ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-copy">Download recording</a>` : ''}
+              <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-danger hover:bg-paper/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -1077,14 +1080,14 @@
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             ${session.clips.map(c => `
               <div onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
-                class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
+                class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_var(--glow)] border border-paper/10 cursor-pointer group bg-ink transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
                 <video data-src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
-                  <span class="bg-black/90 text-white border border-white/20 font-bold text-[10px] px-2 py-0.5 rounded-md shadow-md font-mono">
+                  <span class="bg-ink/90 text-paper border border-paper/20 font-bold text-[10px] px-2 py-0.5 rounded-md shadow-md font-mono">
                     ${c.duration_str}
                   </span>
                 </div>
@@ -1097,14 +1100,14 @@
                 </div>
 
                 <!-- Hover Play Icon Overlay -->
-                <div class="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition flex items-center justify-center z-20">
-                  <div class="w-10 h-10 rounded-full bg-white/95 text-neutral-900 flex items-center justify-center shadow-lg font-bold">
+                <div class="absolute inset-0 bg-ink/25 opacity-0 group-hover:opacity-100 transition flex items-center justify-center z-20">
+                  <div class="w-10 h-10 rounded-full bg-paper/95 text-well flex items-center justify-center shadow-lg font-bold">
                     ▶
                   </div>
                 </div>
 
                 <button class="star-clip" aria-label="Favorite clip" aria-pressed="${marked(c.url)}" onclick="event.stopPropagation(); toggleFavorite(${handlerArgument(c.url)})">★</button>
-                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
+                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-ink/80 hover:bg-live text-paper rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
 
@@ -1247,7 +1250,7 @@
       if (!Number.isFinite(duration) || startSec < 0 || endSec > duration || !(endSec - startSec >= 0.5)) {
         if (fb) {
           fb.textContent = 'Choose at least 0.5s within this clip.';
-          fb.className = 'font-mono text-[10px] text-rose-400';
+          fb.className = 'font-mono text-[10px] text-danger';
           fb.classList.remove('hidden');
         }
         return;
@@ -1270,7 +1273,7 @@
         if (res.ok && data.clip_url) {
           if (fb) {
             fb.textContent = 'Saved trimmed clip!';
-            fb.className = 'font-mono text-[10px] text-emerald-400';
+            fb.className = 'font-mono text-[10px] text-positive';
             fb.classList.remove('hidden');
           }
           await pollStatus();
@@ -1278,14 +1281,14 @@
         } else {
           if (fb) {
             fb.textContent = data.detail || 'Trim failed';
-            fb.className = 'font-mono text-[10px] text-rose-400';
+            fb.className = 'font-mono text-[10px] text-danger';
             fb.classList.remove('hidden');
           }
         }
       } catch (err) {
         if (fb) {
           fb.textContent = 'Network error';
-          fb.className = 'font-mono text-[10px] text-rose-400';
+          fb.className = 'font-mono text-[10px] text-danger';
           fb.classList.remove('hidden');
         }
       } finally {
@@ -1387,8 +1390,8 @@
       const btn = document.getElementById('btn-modal-loop');
       btn.setAttribute("aria-pressed", String(modalLooping));
       btn.className = modalLooping
-        ? "text-white font-bold transition p-1 cursor-pointer scale-110"
-        : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
+        ? "text-paper font-bold transition p-1 cursor-pointer scale-110"
+        : "text-secondary hover:text-paper transition p-1 cursor-pointer";
     }
 
     // ==========================================================
@@ -1467,7 +1470,7 @@
       const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
       const model = rawLink === 'builtin' ? 'rule-based' : (detectedAIModel || 'default');
 
-      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-white/5 text-neutral-300 border border-white/10";
+      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-paper/5 text-copy border border-paper/10";
       fb.textContent = "Saving title settings…";
       fb.classList.remove('hidden');
       if (saveBtn) saveBtn.disabled = true;
@@ -1488,11 +1491,11 @@
           showToast('Title settings saved.', 'success');
           pollStatus();
         } else {
-          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-danger/10 text-danger border border-danger/30";
           fb.textContent = "✕ " + (data.detail || "Failed to save title settings");
         }
       } catch (err) {
-        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-danger/10 text-danger border border-danger/30";
         fb.textContent = "✕ Network error: " + err;
       } finally {
         if (saveBtn) saveBtn.disabled = false;
@@ -1510,14 +1513,14 @@
       if (sideBadge) {
         sideBadge.textContent = provider === 'builtin' ? 'OFF' : (provider === 'ollama' ? 'LOCAL' : (isConfigured ? 'LINK' : 'OFF'));
         sideBadge.className = (provider !== 'builtin' && isConfigured)
-          ? "text-[9px] font-mono text-emerald-400 uppercase font-semibold"
-          : "text-[9px] font-mono text-neutral-500 uppercase font-semibold";
+          ? "text-[9px] font-mono text-positive uppercase font-semibold"
+          : "text-[9px] font-mono text-muted uppercase font-semibold";
       }
       if (topBtn) {
-        topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] hover:bg-neutral-800 border border-white/10 text-neutral-300 hover:text-white transition cursor-pointer";
+        topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-panel hover:bg-raised border border-paper/10 text-copy hover:text-paper transition cursor-pointer";
       }
       if (drawerStatus) {
-        drawerStatus.innerHTML = `<span class="text-white font-semibold">${escapeHtml(provider === 'builtin' ? 'Transcript fallback' : (activeLabel || provider))}</span>`;
+        drawerStatus.innerHTML = `<span class="text-paper font-semibold">${escapeHtml(provider === 'builtin' ? 'Transcript fallback' : (activeLabel || provider))}</span>`;
       }
     }
 
@@ -1598,34 +1601,34 @@
       loadTrashStorageStats();
       const listEl = document.getElementById('trash-items-list');
       if (!listEl) return;
-      listEl.innerHTML = `<div class="text-xs text-neutral-500 py-6 text-center">Loading Trash...</div>`;
+      listEl.innerHTML = `<div class="text-xs text-muted py-6 text-center">Loading Trash...</div>`;
       try {
         const res = await fetch('/api/trash');
         if (!res.ok) throw new Error('Could not load Trash.');
         const data = await res.json();
         const items = data.items || [];
         if (items.length === 0) {
-          listEl.innerHTML = `<div class="text-xs text-neutral-500 py-8 text-center">Trash is empty. Deleted clips appear here so you can restore them anytime.</div>`;
+          listEl.innerHTML = `<div class="text-xs text-muted py-8 text-center">Trash is empty. Deleted clips appear here so you can restore them anytime.</div>`;
           return;
         }
         listEl.innerHTML = items.map(item => `
-          <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-black/50 border border-white/10">
+          <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-ink/50 border border-paper/10">
             <div class="overflow-hidden">
-              <div class="text-xs font-semibold text-white truncate">${escapeHtml(item.filename)}</div>
-              <div class="text-[11px] text-neutral-400 font-mono truncate">${escapeHtml(item.creator)} &bull; ${item.size_mb} MB &bull; ${escapeHtml(item.deleted_at)}</div>
+              <div class="text-xs font-semibold text-paper truncate">${escapeHtml(item.filename)}</div>
+              <div class="text-[11px] text-secondary font-mono truncate">${escapeHtml(item.creator)} &bull; ${item.size_mb} MB &bull; ${escapeHtml(item.deleted_at)}</div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <button onclick="restoreTrashItem(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 cursor-pointer transition">
+              <button onclick="restoreTrashItem(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-positive/20 hover:bg-positive/30 text-positive border border-positive/30 cursor-pointer transition">
                 Restore
               </button>
-              <button onclick="deleteTrashItemForever(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer transition">
+              <button onclick="deleteTrashItemForever(${handlerArgument(item.trash_id)})" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-danger/10 hover:bg-danger/20 text-danger border border-danger/20 cursor-pointer transition">
                 Delete Forever
               </button>
             </div>
           </div>
         `).join('');
       } catch (err) {
-        listEl.innerHTML = `<div class="text-xs text-rose-400 py-6 text-center">Failed to load Trash.</div>`;
+        listEl.innerHTML = `<div class="text-xs text-danger py-6 text-center">Failed to load Trash.</div>`;
       }
     }
 
@@ -1686,16 +1689,16 @@
       const container = document.getElementById('toast-container');
       if (!container) return;
       const styles = {
-        success: 'border-emerald-500/35 bg-[#0c1411]/95 text-emerald-200',
-        error: 'border-rose-500/35 bg-[#160c0f]/95 text-rose-200',
-        warning: 'border-amber-500/35 bg-[#16120b]/95 text-amber-200',
-        info: 'border-indigo-500/35 bg-[#0d0f18]/95 text-indigo-100'
+        success: 'border-positive/35 bg-well/95 text-positive',
+        error: 'border-danger/35 bg-well/95 text-danger',
+        warning: 'border-caution/35 bg-well/95 text-caution',
+        info: 'border-accent/35 bg-well/95 text-petal'
       };
       const dots = {
-        success: 'bg-emerald-400',
-        error: 'bg-rose-400',
-        warning: 'bg-amber-400',
-        info: 'bg-indigo-400'
+        success: 'bg-positive',
+        error: 'bg-danger',
+        warning: 'bg-caution',
+        info: 'bg-accent'
       };
       const el = document.createElement('div');
       el.className = `toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl border backdrop-blur-xl shadow-2xl text-xs font-medium max-w-sm ${styles[type] || styles.info}`;
