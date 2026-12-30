@@ -2,7 +2,7 @@
 streamlink>=7.0.0
 openai-whisper>=20231117
 pytchat>=0.5.5
-fastapi>=0.100.0
+fastapi>=0.168.5
 uvicorn>=0.22.0
 
 python-multipart>=0.0.20
