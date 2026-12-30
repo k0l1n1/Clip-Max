@@ -889,39 +889,50 @@
 
     async function removeCreator(name) {
       if (!name) return;
-      if (!confirm(`Remove ${name} from the sidebar? This stops any active recording. Saved clips will stay in the library.`)) return;
       try {
         await postAction('/api/creators/remove', {name});
-        if (activeCreator === name) switchView('HOME');
-        showToast('Creator removed. Saved clips are still available.', 'success');
+        if (activeCreator && activeCreator.toLowerCase() === name.toLowerCase()) switchView('HOME');
         pollStatus();
       } catch (error) { reportError(error); }
     }
 
     async function moveToTrash(path, body) {
       try {
-        const result = await postAction(path, body);
-        showToast(result.message || 'Moved to Trash.', 'success');
+        await postAction(path, body);
         pollStatus();
         return true;
       } catch (error) {
         reportError(error);
+        pollStatus();
         return false;
       }
     }
 
-    function deleteSessionVideos(streamer) {
-      if (confirm(`Move all clips for ${streamer} to Trash?`)) {
-        return moveToTrash('/api/videos/delete-session', {streamer});
-      }
+    async function deleteSessionVideos(streamer) {
+      if (!streamer) return false;
+      const lower = streamer.toLowerCase();
+      allSessionsData = allSessionsData.filter(s => (s.streamer || '').toLowerCase() !== lower);
+      allClipsData = allClipsData.filter(c => (c.streamer || '').toLowerCase() !== lower);
+      lastClipsSignature = '';
+      renderClipsList();
+      renderAllVideosView();
+      return moveToTrash('/api/videos/delete-session', {streamer});
     }
 
     async function deleteSingleClip(url) {
       if (!url) return false;
-      const removed = await moveToTrash('/api/clips/delete', {url});
+      allClipsData = allClipsData.filter(c => c.url !== url);
+      allSessionsData.forEach(s => {
+        if (s.clips) {
+          s.clips = s.clips.filter(c => c.url !== url);
+          s.clip_count = s.clips.length;
+        }
+      });
+      renderClipsList();
+      renderAllVideosView();
       const player = document.getElementById('clip-player');
-      if (removed && player.getAttribute('src') === url) resetPreview();
-      return removed;
+      if (player.getAttribute('src') === url) resetPreview();
+      return moveToTrash('/api/clips/delete', {url});
     }
 
     function resetPreview() {

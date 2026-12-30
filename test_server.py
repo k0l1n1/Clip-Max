@@ -164,3 +164,32 @@ def test_low_space_prevents_upload(client, monkeypatch):
     response = client.post("/api/upload-video", files={"file": ("test.mp4", b"123", "video/mp4")})
     assert response.status_code == 507
     assert not list(server.REC_DIR.rglob("upload_*"))
+
+
+def test_delete_session_trashes_recordings_and_clears_live_badge(client):
+    user = server._get_default_user()
+    mgr = server.get_user_manager(user["id"])
+    rec_file = mgr.rec_dir / "youtube_1Cp_CMmfPyY_20261230_125133.mp4"
+    rec_file.write_bytes(b"\x00" * 150_000)
+    thumbs_dir = mgr.clips_dir / "_thumbs"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    thumb_file = thumbs_dir / "youtube_1cp_cmmfpyy_session.jpg"
+    thumb_file.write_bytes(b"\xff\xd8\xff")
+    with server._SHARED_LIVE_LOCK:
+        server._SHARED_LIVE_STATUS[("youtube", "youtube_1cp_cmmfpyy")] = True
+
+    res = client.delete("/api/videos/session/youtube_1Cp_CMmfPyY")
+    assert res.status_code == 200
+    assert not rec_file.exists()
+    assert not thumb_file.exists()
+
+    status = client.get("/api/status").json()
+    assert all(s["streamer"] != "youtube_1Cp_CMmfPyY" for s in status["sessions"])
+    trash_items = client.get("/api/trash").json()["items"]
+    assert len(trash_items) == 1
+    assert trash_items[0]["kind"] == "recording"
+
+    # Restoring a recording from Trash puts it back in rec_dir rather than clips_dir
+    restore = client.post(f"/api/trash/restore/{trash_items[0]['trash_id']}")
+    assert restore.status_code == 200
+    assert rec_file.exists()

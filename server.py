@@ -1303,6 +1303,9 @@ class CreatorSession:
                 proc.stop()
             if rec:
                 self._finalize_session_async(rec, proc)
+            if (self.platform or "").lower() != "twitch":
+                with _SHARED_LIVE_LOCK:
+                    _SHARED_LIVE_STATUS.pop(((self.platform or "youtube").lower(), self.name.lower()), None)
             self.manager.add_log(f"Stream recorder stopped for {self.name}.")
             return True, f"Stream recorder stopped for {self.name}."
 
@@ -1754,6 +1757,10 @@ class WatcherManager:
             del self.creators[matched_key]
             self._save_creators()
 
+            with _SHARED_LIVE_LOCK:
+                for p in ("twitch", "youtube", "kick"):
+                    _SHARED_LIVE_STATUS.pop((p, matched_key.lower()), None)
+
             if self.active_creator.lower() == matched_key.lower():
                 self.active_creator = ""
 
@@ -1765,18 +1772,20 @@ class WatcherManager:
             self.add_log(f"[Creator] Removed creator '{matched_key}'.")
             return True, f"Creator '{matched_key}' removed successfully."
 
-    def _move_clip_to_trash(self, mp4_path: Path, creator_name: str) -> str:
+    def _move_clip_to_trash(self, mp4_path: Path, creator_name: str, kind: str = "clip") -> str:
         trash_id = f"{int(time.time() * 1000)}_{secrets.token_hex(4)}"
         dest_dir = self.trash_dir / trash_id
         dest_dir.mkdir(parents=True, exist_ok=True)
         size_mb = round(mp4_path.stat().st_size / (1024 * 1024), 2) if mp4_path.exists() else 0.0
         shutil.move(str(mp4_path), str(dest_dir / mp4_path.name))
-        for ext in (".srt", ".title"):
-            side = mp4_path.with_suffix(ext)
-            if side.exists() and side.is_file():
-                shutil.move(str(side), str(dest_dir / side.name))
+        if kind == "clip":
+            for ext in (".srt", ".title"):
+                side = mp4_path.with_suffix(ext)
+                if side.exists() and side.is_file():
+                    shutil.move(str(side), str(dest_dir / side.name))
         meta = {
             "trash_id": trash_id,
+            "kind": kind,
             "creator": creator_name,
             "filename": mp4_path.name,
             "size_mb": size_mb,
@@ -1824,14 +1833,18 @@ class WatcherManager:
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
                 creator = _sanitize_creator_name(str(meta.get("creator", "uploads")))
+                kind = str(meta.get("kind", "clip"))
             except Exception:
                 return False, "Corrupt trash metadata."
-            dest_dir = (self.clips_dir / creator).resolve()
-            if self.clips_dir.resolve() not in dest_dir.parents:
-                return False, "Invalid destination folder."
+            if kind == "recording":
+                dest_dir = self.rec_dir.resolve()
+            else:
+                dest_dir = (self.clips_dir / creator).resolve()
+                if self.clips_dir.resolve() not in dest_dir.parents:
+                    return False, "Invalid destination folder."
             dest_dir.mkdir(parents=True, exist_ok=True)
             files = [f for f in src_dir.iterdir() if f.is_file() and f.name != "meta.json"]
-            if not any(f.suffix == ".mp4" for f in files):
+            if not any(f.suffix.lower() in (".mp4", ".ts") for f in files):
                 return False, "The original video is missing."
             prefix = ""
             if any((dest_dir / f.name).exists() for f in files):
@@ -1870,16 +1883,52 @@ class WatcherManager:
                 return False, str(e)
 
             deleted_count = 0
+            skipped_active = False
+            errors = []
             creator_folder = (self.clips_dir / clean_name).resolve()
             if self.clips_dir.resolve() not in creator_folder.parents:
                 return False, "Invalid streamer folder path."
             if creator_folder.exists() and creator_folder.is_dir():
                 for mp4 in list(creator_folder.glob("*.mp4")):
                     try:
-                        self._move_clip_to_trash(mp4, clean_name)
+                        self._move_clip_to_trash(mp4, clean_name, kind="clip")
                         deleted_count += 1
                     except Exception as e:
-                        print(f"Error trashing {mp4}: {e}")
+                        errors.append(str(e))
+                        print(f"Error trashing clip {mp4}: {e}")
+
+            active_paths = _active_recording_paths()
+            prefix = f"{clean_name.lower()}_"
+            if self.rec_dir.exists():
+                for ext in ("*.mp4", "*.ts"):
+                    for rf in list(self.rec_dir.glob(ext)):
+                        if not rf.is_file() or not rf.name.lower().startswith(prefix):
+                            continue
+                        try:
+                            if rf.resolve() in active_paths:
+                                skipped_active = True
+                                continue
+                            self._move_clip_to_trash(rf, clean_name, kind="recording")
+                            deleted_count += 1
+                        except Exception as e:
+                            errors.append(str(e))
+                            print(f"Error trashing recording {rf}: {e}")
+
+            thumb_file = self.clips_dir / "_thumbs" / f"{clean_name.lower()}_session.jpg"
+            try:
+                thumb_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+            if skipped_active and deleted_count == 0:
+                return False, f"Cannot delete '{clean_name}' while stream recording is active. Stop Monitor first."
+            if errors and deleted_count == 0:
+                return False, f"Could not move files to Trash ({errors[0]})."
+
+            if not skipped_active:
+                with _SHARED_LIVE_LOCK:
+                    for p in ("youtube", "kick"):
+                        _SHARED_LIVE_STATUS.pop((p, clean_name.lower()), None)
 
             self.add_log(f"[Trash] Moved {deleted_count} video(s) for '{clean_name}' to Trash.")
             return True, f"Moved {deleted_count} video(s) for '{clean_name}' to Trash. Creator was preserved."
@@ -2294,9 +2343,12 @@ def _shared_live_checker_loop():
                     for cache_key, is_live in executor.map(check_twitch_creator, to_check):
                         results[cache_key] = is_live
 
-            if results:
-                with _SHARED_LIVE_LOCK:
-                    _SHARED_LIVE_STATUS.update(results)
+            with _SHARED_LIVE_LOCK:
+                keep_twitch = {("twitch", k) for k in twitch_creators}
+                for cache_key in list(_SHARED_LIVE_STATUS.keys()):
+                    if cache_key not in recording_keys and cache_key not in keep_twitch:
+                        _SHARED_LIVE_STATUS.pop(cache_key, None)
+                _SHARED_LIVE_STATUS.update(results)
         except Exception as e:
             print(f"[SharedLiveChecker Error] {e}")
         time.sleep(15)
