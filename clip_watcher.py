@@ -33,11 +33,11 @@ import threading
 import time
 from pathlib import Path
 
-# Force unbuffered stdout for immediate live logging
+# Force unbuffered UTF-8 stdout/stderr for immediate live logging on Windows consoles
 if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 # Dedicated recordings directory outside app folder (Desktop/Recordings)
 DEFAULT_RECORDINGS_BASE = (Path(__file__).resolve().parent.parent / "Recordings").resolve()
@@ -66,9 +66,16 @@ def resolve_stream_target(target: str) -> dict:
     """
     Detects whether target is Twitch, YouTube, or Kick, resolving URLs and identifiers.
     """
-    t = target.strip()
-    is_yt = ("youtube.com" in t) or ("youtu.be" in t) or (extract_youtube_video_id(t) is not None and not t.isalnum())
-    is_kick = ("kick.com" in t)
+    t = (target or "").strip()
+    t_low = t.lower()
+    raw_yt_id = extract_youtube_video_id(t)
+    # Twitch handles only allow [a-zA-Z0-9_], whereas bare 11-char YT IDs without URL need '-' to disambiguate
+    is_yt = (
+        ("youtube.com" in t_low)
+        or ("youtu.be" in t_low)
+        or (raw_yt_id is not None and "-" in t and "/" not in t)
+    )
+    is_kick = "kick.com" in t_low
 
     if is_yt:
         vid_id = extract_youtube_video_id(t)
@@ -76,9 +83,16 @@ def resolve_stream_target(target: str) -> dict:
             stream_url = f"https://www.youtube.com/watch?v={vid_id}"
             display_name = f"youtube_{vid_id}"
         else:
-            # Channel URL like @Channel/live
-            stream_url = t if t.startswith("http") else f"https://{t}"
-            display_name = re.sub(r"[^a-zA-Z0-9_]", "_", t.split("/")[-1])
+            stream_url = t if t_low.startswith(("http://", "https://")) else f"https://{t}"
+            path_parts = [p for p in stream_url.split("?")[0].split("#")[0].split("/") if p and ":" not in p]
+            if len(path_parts) >= 2 and path_parts[-1].lower() in ("live", "streams", "videos"):
+                raw_name = path_parts[-2]
+            elif path_parts:
+                raw_name = path_parts[-1]
+            else:
+                raw_name = "youtube_stream"
+            raw_name = raw_name.lstrip("@._")
+            display_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", raw_name).lstrip("._") or "youtube_stream"
             vid_id = None
 
         return {
@@ -89,21 +103,20 @@ def resolve_stream_target(target: str) -> dict:
         }
     elif is_kick:
         clean = re.sub(r"^https?://(?:www\.)?kick\.com/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("/")[0].lstrip("@").lstrip("#")
+        clean = clean.split("?")[0].split("#")[0].split("/")[0].lstrip("@#")
         return {
             "platform": "kick",
             "stream_url": f"https://kick.com/{clean}",
-            "display_name": clean,
+            "display_name": clean or "kick_stream",
             "channel": clean,
         }
     else:
-        # Twitch channel
         clean = re.sub(r"^https?://(?:www\.)?twitch\.tv/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("/")[0].lstrip("@").lstrip("#").lower()
+        clean = clean.split("?")[0].split("#")[0].split("/")[0].lstrip("@#").lower()
         return {
             "platform": "twitch",
             "stream_url": f"https://twitch.tv/{clean}",
-            "display_name": clean,
+            "display_name": clean or "twitch_stream",
             "channel": clean,
         }
 
@@ -122,6 +135,8 @@ class TwitchIRCListener(threading.Thread):
         self.channel = channel.lower().lstrip("#")
         self.nick = nick
         self.running = False
+        self._stop_event = threading.Event()
+        self._sock_lock = threading.Lock()
         self.sock = None
         self._message_lock = threading.Lock()
         self._message_times = collections.deque()
@@ -130,56 +145,81 @@ class TwitchIRCListener(threading.Thread):
 
     def stop(self):
         self.running = False
-        if self.sock:
+        self._stop_event.set()
+        with self._sock_lock:
+            sock = self.sock
+            self.sock = None
+        if sock:
             try:
-                self.sock.shutdown(socket.SHUT_RDWR)
-                self.sock.close()
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                sock.close()
             except Exception:
                 pass
 
     def run(self):
         self.running = True
+        self._stop_event.clear()
         while self.running:
+            sock = None
             try:
                 print(f"[Twitch IRC] Connecting anonymously to {self.IRC_SERVER}:{self.IRC_PORT} as {self.nick}...")
-                self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                self.sock.settimeout(15)
-                self.sock.connect((self.IRC_SERVER, self.IRC_PORT))
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(15)
+                sock.connect((self.IRC_SERVER, self.IRC_PORT))
+                with self._sock_lock:
+                    if not self.running:
+                        sock.close()
+                        break
+                    self.sock = sock
 
-                self.sock.sendall(f"CAP REQ :twitch.tv/tags twitch.tv/commands\r\n".encode("utf-8"))
-                self.sock.sendall(f"PASS oauth:none\r\n".encode("utf-8"))
-                self.sock.sendall(f"NICK {self.nick}\r\n".encode("utf-8"))
-                self.sock.sendall(f"USER {self.nick} 8 * :{self.nick}\r\n".encode("utf-8"))
-                self.sock.sendall(f"JOIN #{self.channel}\r\n".encode("utf-8"))
+                sock.sendall(b"CAP REQ :twitch.tv/tags twitch.tv/commands\r\n")
+                sock.sendall(b"PASS oauth:none\r\n")
+                sock.sendall(f"NICK {self.nick}\r\n".encode("utf-8"))
+                sock.sendall(f"USER {self.nick} 8 * :{self.nick}\r\n".encode("utf-8"))
+                sock.sendall(f"JOIN #{self.channel}\r\n".encode("utf-8"))
 
                 print(f"[Twitch IRC] Joined #{self.channel}. Listening to chat...")
                 self.connected_event.set()
 
-                buffer = ""
-                self.sock.settimeout(60)
+                byte_buffer = b""
+                awaiting_pong = False
+                sock.settimeout(60)
+                channel_marker = f" PRIVMSG #{self.channel} "
                 while self.running:
                     try:
-                        data = self.sock.recv(4096).decode("utf-8", errors="ignore")
+                        chunk = sock.recv(4096)
                     except socket.timeout:
-                        self.sock.sendall(f"PING :tmi.twitch.tv\r\n".encode("utf-8"))
+                        if awaiting_pong:
+                            print("[Twitch IRC] PING timeout. Reconnecting...")
+                            break
+                        awaiting_pong = True
+                        sock.sendall(b"PING :tmi.twitch.tv\r\n")
                         continue
-                    if not data:
+                    if not chunk:
                         print("[Twitch IRC] Connection closed by server.")
                         break
 
-                    buffer += data
-                    lines = buffer.split("\r\n")
-                    buffer = lines.pop()
+                    byte_buffer += chunk
+                    raw_lines = byte_buffer.split(b"\r\n")
+                    byte_buffer = raw_lines.pop()
 
-                    for line in lines:
-                        if not line:
+                    for raw_line in raw_lines:
+                        if not raw_line:
                             continue
+                        line = raw_line.decode("utf-8", errors="ignore")
                         if line.startswith("PING"):
                             pong = line.replace("PING", "PONG", 1)
-                            self.sock.sendall(f"{pong}\r\n".encode("utf-8"))
+                            sock.sendall(f"{pong}\r\n".encode("utf-8"))
+                            continue
+                        if " PONG " in line or line.startswith("PONG"):
+                            awaiting_pong = False
                             continue
 
-                        if f"PRIVMSG #{self.channel}" in line:
+                        cmd_part = line.split(" :", 1)[0]
+                        if cmd_part.endswith(f" PRIVMSG #{self.channel}") or channel_marker in f"{cmd_part} ":
                             now = time.time()
                             with self._message_lock:
                                 self._message_times.append(now)
@@ -187,11 +227,14 @@ class TwitchIRCListener(threading.Thread):
             except Exception as e:
                 if self.running:
                     print(f"[Twitch IRC] Warning: Connection error ({e}). Reconnecting in {self.reconnect_delay}s...")
-                    time.sleep(self.reconnect_delay)
+                    self._stop_event.wait(self.reconnect_delay)
             finally:
-                if self.sock:
+                with self._sock_lock:
+                    if self.sock is sock:
+                        self.sock = None
+                if sock:
                     try:
-                        self.sock.close()
+                        sock.close()
                     except Exception:
                         pass
                 self.connected_event.clear()
@@ -233,7 +276,7 @@ class YouTubeChatListener(threading.Thread):
             import pytchat
 
             print(f"[YouTube Chat] Connecting to live chat for video: {self.video_id}...")
-            self.chat = pytchat.create(video_id=self.video_id)
+            self.chat = pytchat.create(video_id=self.video_id, interruptable=False)
             print(f"[YouTube Chat] Connected! Listening to chat...")
             self.connected_event.set()
 
@@ -250,6 +293,7 @@ class YouTubeChatListener(threading.Thread):
             if self.running:
                 print(f"[YouTube Chat] Live chat error ({e})")
         finally:
+            self.running = False
             self.connected_event.clear()
 
     def get_messages_in_interval(self, start_time: float, end_time: float) -> int:
@@ -277,17 +321,27 @@ class StreamRecorder:
         self.rec_path = self.rec_dir / f"{self.display_name}_{timestamp}.mp4"
         self.process = None
         self.start_time = None
+        self.last_error = ""
+        self._logger_thread = None
 
     def _get_streamlink_cmd(self) -> list[str]:
         base_cmd = []
-        if shutil.which("streamlink"):
-            base_cmd = ["streamlink"]
+        which_sl = shutil.which("streamlink")
+        if which_sl:
+            base_cmd = [which_sl]
         else:
-            scripts_streamlink = Path(sys.executable).parent / "Scripts" / "streamlink.exe"
-            if scripts_streamlink.exists():
-                base_cmd = [str(scripts_streamlink)]
-            else:
-                base_cmd = [sys.executable, "-m", "streamlink"]
+            py_dir = Path(sys.executable).parent
+            for candidate in (
+                py_dir / "streamlink.exe",
+                py_dir / "streamlink",
+                py_dir / "Scripts" / "streamlink.exe",
+                py_dir / "bin" / "streamlink",
+            ):
+                if candidate.exists():
+                    base_cmd = [str(candidate)]
+                    break
+        if not base_cmd:
+            base_cmd = [sys.executable, "-m", "streamlink"]
 
         cmd = base_cmd + [
             self.stream_url,
@@ -298,7 +352,7 @@ class StreamRecorder:
         ]
 
         if self.target_info["platform"] == "twitch":
-            cmd += ["--twitch-disable-ads", "--twitch-low-latency"]
+            cmd.append("--twitch-low-latency")
 
         return cmd
 
@@ -306,26 +360,45 @@ class StreamRecorder:
         cmd = self._get_streamlink_cmd()
         print(f"[Streamlink] Recording: {self.stream_url} ({self.quality}) -> {self.rec_path}")
         self.start_time = time.time()
+        self.last_error = ""
         try:
             self.process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
             )
         except Exception as e:
+            self.last_error = str(e)
             print(f"[Error] Failed to spawn streamlink ({e})")
             return False
 
         def _read_output():
-            for line in self.process.stdout:
-                line_str = line.strip()
-                if line_str:
-                    if "error:" in line_str.lower() or "warning" in line_str.lower() or "available streams" in line_str.lower():
-                        print(f"[Streamlink] {line_str}")
+            proc = self.process
+            if not proc or not proc.stdout:
+                return
+            try:
+                for line in proc.stdout:
+                    line_str = line.strip()
+                    if line_str:
+                        low = line_str.lower()
+                        if "error:" in low or "no playable streams" in low:
+                            self.last_error = line_str
+                        if "error:" in low or "warning" in low or "available streams" in low:
+                            print(f"[Streamlink] {line_str}")
+            except Exception:
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
 
-        threading.Thread(target=_read_output, daemon=True, name="StreamlinkLogger").start()
+        self._logger_thread = threading.Thread(target=_read_output, daemon=True, name="StreamlinkLogger")
+        self._logger_thread.start()
         return True
 
     def is_alive(self) -> bool:
@@ -346,6 +419,12 @@ class StreamRecorder:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                try:
+                    self.process.wait(timeout=2)
+                except Exception:
+                    pass
+        if self._logger_thread and self._logger_thread.is_alive():
+            self._logger_thread.join(timeout=1.0)
 
 
 class SpikeDetector:
@@ -441,6 +520,7 @@ class ClipProcessor:
         self.layout = (layout or "blur").strip().lower()
         self.work_queue = queue.Queue()
         self.running = True
+        self._stop_event = threading.Event()
         self.worker_thread = threading.Thread(target=self._worker, daemon=True, name="ClipProcessorWorker")
         self.worker_thread.start()
         self._whisper_model = None
@@ -472,17 +552,19 @@ class ClipProcessor:
         })
 
     def _worker(self):
-        while self.running:
+        while self.running or not self.work_queue.empty():
             try:
-                task = self.work_queue.get(timeout=1.0)
+                task = self.work_queue.get(timeout=0.5)
             except queue.Empty:
+                if not self.running:
+                    break
                 continue
 
             now = time.time()
             wait_needed = task["ready_wall_time"] - now
-            if wait_needed > 0:
+            if wait_needed > 0 and self.running:
                 print(f"[Clip #{task['clip_id']}] Waiting {wait_needed:.1f}s for recording buffer...")
-                time.sleep(wait_needed)
+                self._stop_event.wait(wait_needed)
 
             try:
                 self._cut_and_transcribe(task)
@@ -553,6 +635,7 @@ class ClipProcessor:
 
     def stop(self):
         self.running = False
+        self._stop_event.set()
 
 
 def _escape_drawtext(text: str) -> str:
@@ -805,21 +888,25 @@ def main():
     print("=" * 70)
 
     # 1. Start Chat Listener (Twitch IRC or YouTube Live Chat)
+    chat_listener = None
     if target_info["platform"] == "youtube":
         yt_id = target_info.get("youtube_video_id")
         if not yt_id:
             print("[Error] Could not determine YouTube live video ID for chat.")
             sys.exit(1)
         chat_listener = YouTubeChatListener(video_id=yt_id)
+        chat_listener.start()
+    elif target_info["platform"] == "kick":
+        print("[Notice] Kick chat spike detection is not natively supported; recording stream only.")
     else:
         chat_listener = TwitchIRCListener(channel=target_info["channel"])
-
-    chat_listener.start()
+        chat_listener.start()
 
     # 2. Start Streamlink recording
     recorder = StreamRecorder(target_info=target_info, quality=args.quality, rec_dir=args.rec_dir)
     if not recorder.start():
-        chat_listener.stop()
+        if chat_listener:
+            chat_listener.stop()
         sys.exit(1)
 
     # 3. Setup Clip Processor & Spike Detector
@@ -843,7 +930,8 @@ def main():
 
     if not recorder.is_alive():
         print(f"\n[Notice] Stream appears offline or streamlink exited.")
-        chat_listener.stop()
+        if chat_listener:
+            chat_listener.stop()
         recorder.stop()
         clip_processor.stop()
         sys.exit(0)
@@ -869,7 +957,7 @@ def main():
             bucket_start = bucket_end - bucket_interval
             next_bucket_time += bucket_interval
 
-            msg_count = chat_listener.get_messages_in_interval(bucket_start, bucket_end)
+            msg_count = chat_listener.get_messages_in_interval(bucket_start, bucket_end) if chat_listener else 0
             stream_time = recorder.get_elapsed_stream_time()
 
             is_spike, med, threshold = detector.evaluate_bucket(msg_count, stream_time)
@@ -892,10 +980,11 @@ def main():
     except KeyboardInterrupt:
         print("\n[Shutdown] Stopping...")
     finally:
-        chat_listener.stop()
+        if chat_listener:
+            chat_listener.stop()
         recorder.stop()
-        clip_processor.work_queue.join()
         clip_processor.stop()
+        clip_processor.work_queue.join()
         print("[Shutdown] Complete.")
 
 
