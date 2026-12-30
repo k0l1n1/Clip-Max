@@ -3,6 +3,6 @@ streamlink>=8.6.3
 openai-whisper>=20250625
 pytchat>=0.5.5
 fastapi>=0.168.5
-uvicorn>=0.22.0
+uvicorn>=0.58.0
 
 python-multipart>=0.0.37
