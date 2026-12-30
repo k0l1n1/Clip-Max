@@ -1,1 +1,1 @@
-opencv-python-headless>=4.10,<5
+opencv-python-headless>=5.1.0.95,<6
