@@ -1,56 +1,69 @@
-# clip-watcher PowerShell Launcher: .\watch.ps1 <twitch_channel> [options]
-param(
-    [Parameter(Position=0, Mandatory=$false)]
-    [string]$Channel,
-    [Parameter(ValueFromRemainingArguments=$true)]
-    [string[]]$RemainingArgs
-)
-
-# Search for working Python executable, avoiding Windows Store App Execution Aliases
-$candidates = @(
-    "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
-    "C:\Users\BIJU\AppData\Local\Programs\Python\Python312\python.exe",
-    "python.exe",
-    "py.exe"
-)
+# clip-watcher PowerShell Launcher: .\watch.ps1 <twitch_channel_or_url> [options]
+$candidates = @()
+if ($env:VIRTUAL_ENV) {
+    $candidates += (Join-Path $env:VIRTUAL_ENV "Scripts\python.exe")
+}
+$localVenvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (Test-Path $localVenvPy) { $candidates += $localVenvPy }
+if ($env:LOCALAPPDATA) {
+    $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe")
+    $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe")
+    $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Python\Python310\python.exe")
+}
+foreach ($cmdName in @("python3", "python")) {
+    $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -notlike "*\WindowsApps\*") {
+        $candidates += $cmd.Source
+    }
+}
 
 $pythonBin = $null
+$pythonArgs = @()
 foreach ($cand in $candidates) {
-    if (Test-Path $cand -ErrorAction SilentlyContinue) {
-        $pythonBin = $cand
-        break
+    if ($cand -and (Test-Path $cand -ErrorAction SilentlyContinue)) {
+        try {
+            & $cand -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $pythonBin = $cand
+                break
+            }
+        } catch {}
     }
 }
 
 if (-not $pythonBin) {
     try {
-        & py -3 -c "exit(0)" 2>$null
-        if ($LASTEXITCODE -eq 0) { $pythonBin = "py" }
+        & py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $pythonBin = "py"
+            $pythonArgs = @("-3")
+        }
     } catch {}
 }
 
 if (-not $pythonBin) {
-    Write-Error "Python 3 was not found. Please install Python or specify its path."
+    Write-Error "Python 3.10+ was not found. Activate a virtual environment or install Python 3.10+."
     exit 1
 }
 
-if (-not $Channel) {
-    Write-Host "Usage: .\watch.ps1 <twitch_channel> [options]"
+if ($pythonBin -ne "py") {
+    $pyDir = Split-Path -Parent $pythonBin
+    $scriptsDir = Join-Path $pyDir "Scripts"
+    if (Test-Path $scriptsDir) { $env:PATH = "$scriptsDir;$pyDir;$env:PATH" }
+}
+
+if ($args.Count -eq 0) {
+    Write-Host "Usage: .\watch.ps1 <twitch_channel_or_url> [options]"
     Write-Host ""
     Write-Host "Examples:"
     Write-Host "  .\watch.ps1 shroud"
     Write-Host "  .\watch.ps1 xqc --min 5"
     Write-Host "  .\watch.ps1 tarik --min 10 --quality 720p60 --model base"
-    Write-Host ""
-    Write-Host "Tips:"
-    Write-Host "  - Quiet chats need --min 5"
-    Write-Host "  - It only works while the channel is live"
-    Write-Host "  - Clip streamers who allow it"
     exit 1
 }
 
 $env:PYTHONUNBUFFERED = "1"
-$scriptDir = $PSScriptRoot
-$watcherScript = Join-Path $scriptDir "clip_watcher.py"
+$watcherScript = Join-Path $PSScriptRoot "clip_watcher.py"
 
-& $pythonBin $watcherScript $Channel @RemainingArgs
+& $pythonBin @pythonArgs $watcherScript @args
+exit $LASTEXITCODE

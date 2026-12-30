@@ -1,52 +1,49 @@
 #!/usr/bin/env bash
-# clip-watcher launcher: one command ./watch.sh <twitch_channel> [options]
+# clip-watcher launcher: ./watch.sh <twitch_channel_or_url> [options]
 
 set -e
 
-# Search candidate python paths, prioritizing real python installations over WindowsApps aliases
-CANDIDATES=(
-    "$LOCALAPPDATA/Programs/Python/Python312/python.exe"
-    "/c/Users/BIJU/AppData/Local/Programs/Python/Python312/python.exe"
-    "C:/Users/BIJU/AppData/Local/Programs/Python/Python312/python.exe"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+CANDIDATES=()
+[ -n "${VIRTUAL_ENV:-}" ] && CANDIDATES+=("$VIRTUAL_ENV/bin/python" "$VIRTUAL_ENV/Scripts/python.exe")
+CANDIDATES+=(
+    "$SCRIPT_DIR/.venv/bin/python"
+    "$SCRIPT_DIR/.venv/Scripts/python.exe"
     "python3"
-    "py"
     "python"
+)
+[ -n "${LOCALAPPDATA:-}" ] && CANDIDATES+=(
+    "$LOCALAPPDATA/Programs/Python/Python312/python.exe"
+    "$LOCALAPPDATA/Programs/Python/Python311/python.exe"
+    "$LOCALAPPDATA/Programs/Python/Python310/python.exe"
 )
 
 PYTHON_BIN=""
 for cand in "${CANDIDATES[@]}"; do
-    if [ -n "$cand" ]; then
-        # Check if binary exists and can actually execute code (bypassing WindowsApp dummy aliases)
-        if "$cand" -c "import sys; exit(0)" >/dev/null 2>&1; then
-            PYTHON_BIN="$cand"
-            break
-        fi
+    if [ -n "$cand" ] && "$cand" -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" >/dev/null 2>&1; then
+        PYTHON_BIN="$cand"
+        break
     fi
 done
 
 if [ -z "$PYTHON_BIN" ]; then
-    echo "[Error] Python 3 not found in PATH or standard directories."
+    echo "[Error] Python 3.10+ not found in PATH or virtual environment."
     exit 1
 fi
 
-# Ensure Python Scripts directory is on PATH for streamlink / whisper
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export PATH="$HOME/AppData/Local/Programs/Python/Python312/Scripts:$HOME/AppData/Local/Programs/Python/Python312:$PATH"
+PY_DIR="$(dirname "$PYTHON_BIN")"
+export PATH="$PY_DIR:$PY_DIR/Scripts:$PATH"
 export PYTHONUNBUFFERED=1
 
-if [ -z "$1" ]; then
-    echo "Usage: ./watch.sh <twitch_channel> [options]"
+if [ -z "${1:-}" ]; then
+    echo "Usage: ./watch.sh <twitch_channel_or_url> [options]"
     echo ""
     echo "Examples:"
     echo "  ./watch.sh shroud"
     echo "  ./watch.sh xqc --min 5"
     echo "  ./watch.sh tarik --min 10 --quality 720p60 --model base"
-    echo ""
-    echo "Tips:"
-    echo "  - Quiet chats need --min 5"
-    echo "  - It only works while the channel is live"
-    echo "  - Clip streamers who allow it"
     exit 1
 fi
 
-exec $PYTHON_BIN "$SCRIPT_DIR/clip_watcher.py" "$@"
+exec "$PYTHON_BIN" "$SCRIPT_DIR/clip_watcher.py" "$@"
