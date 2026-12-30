@@ -1098,6 +1098,7 @@
         if (startEl) startEl.value = '0';
         startEl.max = endEl.max = String(dur);
         endEl.value = String(Math.floor(dur * 1000) / 1000);
+        syncCuts();
         if (trimFb) trimFb.classList.add('hidden');
       };
 
@@ -1165,6 +1166,7 @@
       const cur = (player.currentTime || 0).toFixed(1);
       const el = document.getElementById(which === 'start' ? 'trim-start-sec' : 'trim-end-sec');
       if (el) el.value = cur;
+      syncCuts();
     }
 
     async function trimModalClip() {
@@ -1312,6 +1314,7 @@
       modalLooping = !modalLooping;
       player.loop = modalLooping;
       const btn = document.getElementById('btn-modal-loop');
+      btn.setAttribute("aria-pressed", String(modalLooping));
       btn.className = modalLooping
         ? "text-white font-bold transition p-1 cursor-pointer scale-110"
         : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
@@ -1780,27 +1783,87 @@
       }, 3600);
     }
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        ['modal-review-player', 'modal-new-creator', 'modal-gemini-key', 'modal-trash'].forEach(id => {
-          const m = document.getElementById(id);
-          if (m && !m.classList.contains('hidden')) {
-            if (id === 'modal-review-player' && typeof closeReviewModal === 'function') closeReviewModal();
-            else if (id === 'modal-gemini-key') closeGeminiModal();
-            else m.classList.add('hidden');
-          }
-        });
+    const preview = document.querySelector('.editor-preview');
+    const clipVideo = document.getElementById('modal-video-player');
+    async function fullPreview() {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (preview.requestFullscreen) await preview.requestFullscreen();
+        else clipVideo.webkitEnterFullscreen();
+      } catch {
+        showToast('Fullscreen unavailable in this browser.', 'warning');
       }
-      if (e.code === 'Space') {
-        const tag = (document.activeElement?.tagName || '').toLowerCase();
-        if (tag === 'button' || tag === 'input' || tag === 'textarea' || tag === 'select') return;
-        const review = document.getElementById('modal-review-player');
-        const vid = document.getElementById('modal-video-player');
-        if (review && !review.classList.contains('hidden') && vid) {
+    }
+    preview.addEventListener('click', toggleModalPlay);
+    for (const event of ['play', 'pause']) {
+      clipVideo.addEventListener(event, () => {
+        document.getElementById('modal-play-icon').textContent = clipVideo.paused ? '▶' : '⏸';
+      });
+    }
+    const cutFields = ['start', 'end'].map(side => document.getElementById('trim-' + side + '-sec'));
+    const cutHandles = ['start', 'end'].map(side => document.getElementById('cut-' + side));
+    function syncCuts() {
+      const duration = Number(cutFields[1].max);
+      if (!(duration > 0)) return;
+      const [a, b] = cutFields.map(input => input.valueAsNumber);
+      const valid = a >= 0 && b <= duration && b - a >= 0.499999;
+      document.getElementById('cut-duration').textContent = valid
+        ? (b - a).toFixed(2) + ' s selected' : 'Select at least 0.5 s inside the video';
+      document.getElementById('btn-modal-trim-save').disabled = !valid;
+      cutHandles.forEach((handle, index) => {
+        handle.max = duration;
+        handle.value = cutFields[index].value;
+        handle.parentNode.style.setProperty(index ? '--out' : '--in', handle.value / duration * 100 + '%');
+      });
+    }
+    cutHandles.forEach((handle, index) => {
+      cutFields[index].addEventListener('input', syncCuts);
+      handle.addEventListener('input', () => {
+        const limit = Number(cutHandles[1-index].value) + (index ? 0.5 : -0.5);
+        const point = index ? Math.max(limit, +handle.value) : Math.min(limit, +handle.value);
+        cutFields[index].value = Math.max(0, Math.min(+handle.max, point)).toFixed(3);
+        syncCuts();
+        clipVideo.currentTime = +handle.value;
+      });
+    });
+
+    const dialogs = document.querySelectorAll('[role="dialog"]');
+    for (const dialog of dialogs) {
+      let opener;
+      let visible = false;
+      new MutationObserver(() => {
+        if (visible === !dialog.classList.contains('hidden')) return;
+        visible = !visible;
+        if (visible) {
+          opener = document.activeElement;
+          dialog.tabIndex = -1;
+          dialog.focus({preventScroll:true});
+        } else opener?.focus({preventScroll:true});
+      }).observe(dialog, {attributes:true, attributeFilter:['class']});
+    }
+    document.addEventListener('keydown', e => {
+      const dialog = [...dialogs].reverse().find(el => !el.classList.contains('hidden'));
+      if (!dialog) return;
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        if (dialog.id === 'modal-review-player') closeReviewModal();
+        else if (dialog.id === 'modal-gemini-key') closeGeminiModal();
+        else dialog.classList.add('hidden');
+      }
+      if (e.key === 'Tab') {
+        const controls = [...dialog.querySelectorAll('input, button, select, textarea, a[href]')]
+          .filter(el => !el.disabled && el.getClientRects().length);
+        const edge = e.shiftKey ? controls.at(-1) : controls[0];
+        if (e.target === dialog || !dialog.contains(e.target) ||
+            e.target === (e.shiftKey ? controls[0] : controls.at(-1))) {
           e.preventDefault();
-          if (vid.paused) vid.play(); else vid.pause();
+          edge?.focus();
         }
       }
+      if (dialog.id !== 'modal-review-player' || e.ctrlKey || e.altKey || e.metaKey ||
+          e.target.closest('input, select, textarea, button, a')) return;
+      const action = {Space:toggleModalPlay, KeyF:fullPreview,
+        ArrowLeft:() => modalSeekRel(-5), ArrowRight:() => modalSeekRel(5)}[e.code];
+      if (action) { e.preventDefault(); action(); }
     });
 
     // Startup
