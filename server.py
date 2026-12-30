@@ -56,6 +56,8 @@ from clip_watcher import (
     _WHISPER_LOCK,
     build_vertical_filter_complex,
     burn_clip_overlays,
+    find_streamlink_base_cmd,
+    probe_media_duration,
     resolve_stream_target,
     trim_clip_file,
 )
@@ -1007,7 +1009,12 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
     # Match recordings case-insensitively across Twitch/YouTube display names
     prefix = f"{creator_name.lower()}_"
     rec_files = sorted(
-        [f for f in r_root.glob("*.mp4") if f.is_file() and f.name.lower().startswith(prefix)],
+        [
+            f
+            for ext in ("*.mp4", "*.ts")
+            for f in r_root.glob(ext)
+            if f.is_file() and f.name.lower().startswith(prefix)
+        ],
         key=lambda f: f.stat().st_size,
         reverse=True,
     )
@@ -1071,6 +1078,9 @@ class CreatorSession:
         self.layout = "blur"
         self.cooldown = 30
         self.started_at = None
+        self._recorder_exit_logged = False
+        self._yt_resolve_inflight = False
+        self._last_yt_resolve_at = 0.0
 
         # Custom Range Recording (Point A -> Point B)
         self.custom_rec_active = False
@@ -1094,6 +1104,38 @@ class CreatorSession:
                     "is_spike": False,
                 })
 
+    def _resolve_youtube_live_id_async(self):
+        with self._state_lock:
+            if self._yt_resolve_inflight or self.platform != "youtube" or self.youtube_video_id or not self.stream_url:
+                return
+            self._yt_resolve_inflight = True
+            self._last_yt_resolve_at = time.time()
+            probe_url = self.stream_url
+
+        def _worker():
+            yt_id = None
+            try:
+                probe = subprocess.run(
+                    find_streamlink_base_cmd() + ["--json", probe_url],
+                    capture_output=True, text=True, timeout=15,
+                )
+                if probe.returncode == 0 and probe.stdout:
+                    yt_id = json.loads(probe.stdout).get("metadata", {}).get("id")
+            except Exception:
+                pass
+            finally:
+                with self._state_lock:
+                    self._yt_resolve_inflight = False
+                    if yt_id and not self.youtube_video_id and self.platform == "youtube":
+                        self.youtube_video_id = yt_id
+                        if not (self.chat_listener and getattr(self.chat_listener, "running", False)):
+                            self.chat_listener = YouTubeChatListener(video_id=yt_id, on_log=self.manager.add_log)
+                            self.chat_listener.start()
+                            self.is_monitoring_chat = True
+                            self.manager.add_log(f"[YouTube Chat] Resolved live broadcast ({yt_id}) and connected chat for {self.name}.")
+
+        threading.Thread(target=_worker, daemon=True, name=f"YTLiveResolve_{self.name}").start()
+
     def ensure_chat_listener(self, resolve_live_id: bool = False):
         if self.chat_listener and getattr(self.chat_listener, "running", False):
             return
@@ -1112,35 +1154,52 @@ class CreatorSession:
             )
 
         if self.platform == "youtube":
-            yt_id = target_info.get("youtube_video_id")
-            if not yt_id and resolve_live_id and self.stream_url:
-                try:
-                    probe = subprocess.run(
-                        ["streamlink", "--json", self.stream_url],
-                        capture_output=True, text=True, timeout=6,
-                    )
-                    if probe.returncode == 0 and probe.stdout:
-                        yt_id = json.loads(probe.stdout).get("metadata", {}).get("id")
-                except Exception:
-                    pass
+            yt_id = target_info.get("youtube_video_id") or self.youtube_video_id
             if yt_id:
                 self.youtube_video_id = yt_id
-                self.chat_listener = YouTubeChatListener(video_id=yt_id)
+                self.chat_listener = YouTubeChatListener(video_id=yt_id, on_log=self.manager.add_log)
                 self.chat_listener.start()
                 self.is_monitoring_chat = True
                 self.manager.add_log(f"[YouTube Chat] Connected to live chat ({yt_id}) for {self.name}.")
             else:
                 self.is_monitoring_chat = False
-                self.manager.add_log(f"Selected {self.name}. YouTube live ID will resolve when stream starts.")
+                if resolve_live_id and self.stream_url:
+                    self._resolve_youtube_live_id_async()
+                else:
+                    self.manager.add_log(f"Selected {self.name}. YouTube live ID will resolve when stream starts.")
         elif self.platform == "kick":
             self.is_monitoring_chat = False
             self.manager.add_log(f"Selected {self.name} (Kick stream recording ready).")
         else:
             channel = target_info.get("channel", self.name)
-            self.chat_listener = TwitchIRCListener(channel=channel)
+            self.chat_listener = TwitchIRCListener(channel=channel, on_log=self.manager.add_log)
             self.chat_listener.start()
             self.is_monitoring_chat = True
             self.manager.add_log(f"[Twitch IRC] Connected to #{channel} chat for {self.name}.")
+
+    def _finalize_session_async(self, rec: StreamRecorder | None, proc: ClipProcessor | None):
+        if not rec:
+            return
+
+        def _worker():
+            if proc:
+                try:
+                    proc.work_queue.join()
+                except Exception:
+                    pass
+            try:
+                rec_resolved = rec.rec_path.resolve()
+                deadline = time.time() + 60.0
+                while time.time() < deadline:
+                    with _PROTECTED_RECORDINGS_LOCK:
+                        if rec_resolved not in _PROTECTED_RECORDING_PATHS:
+                            break
+                    time.sleep(0.5)
+            except Exception:
+                pass
+            rec.finalize_mp4()
+
+        threading.Thread(target=_worker, daemon=True, name=f"FinalizeRec_{self.name}").start()
 
     def start(self, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur") -> tuple[bool, str]:
         with self._state_lock:
@@ -1151,6 +1210,7 @@ class CreatorSession:
             self.quality = quality
             self.whisper_model = whisper_model
             self.layout = (layout or "blur").strip().lower()
+            self._recorder_exit_logged = False
             self.ensure_chat_listener(resolve_live_id=True)
             if self.detector:
                 self.detector.min_messages = min_messages
@@ -1162,7 +1222,12 @@ class CreatorSession:
                 self.clip_processor.stop()
                 self.clip_processor = None
 
-            self.recorder = StreamRecorder(target_info=target_info, quality=self.quality, rec_dir=self.manager.rec_dir)
+            self.recorder = StreamRecorder(
+                target_info=target_info,
+                quality=self.quality,
+                rec_dir=self.manager.rec_dir,
+                on_log=self.manager.add_log,
+            )
             started = self.recorder.start()
             if not started:
                 self.is_running = False
@@ -1188,13 +1253,25 @@ class CreatorSession:
                 return False, f"Stream recording is not currently running for {self.name}."
 
             self.is_running = False
+            rec = self.recorder
+            proc = self.clip_processor
             self.manager.add_log(f"Stopping stream recorder for {self.name}...")
-            if self.recorder:
-                self.recorder.stop()
-            if self.clip_processor:
-                self.clip_processor.stop()
+            if rec:
+                rec.stop()
+            if proc:
+                proc.stop()
+            if rec:
+                self._finalize_session_async(rec, proc)
             self.manager.add_log(f"Stream recorder stopped for {self.name}. Chat velocity remains active.")
             return True, f"Stream recorder stopped for {self.name}."
+
+    def _current_rec_media_seconds(self) -> float:
+        if self.recorder and self.recorder.rec_path:
+            src = self.recorder.rec_path if self.recorder.rec_path.exists() else self.recorder.final_mp4_path
+            probed = probe_media_duration(src)
+            if probed is not None:
+                return probed
+        return self.get_elapsed()
 
     def manual_clip(self) -> tuple[bool, str]:
         with self._state_lock:
@@ -1205,8 +1282,12 @@ class CreatorSession:
             if stream_time < 3:
                 return False, "Stream has just connected. Please allow ~5 seconds for the video buffer."
 
-            spike_center = max(0.0, stream_time - 5.0)
-            self.manager.add_log(f"[Manual Clip] Triggered for {self.name} at {stream_time:.1f}s. Cutting 30s 9:16 vertical video...")
+            media_time = self._current_rec_media_seconds()
+            if media_time < 2.0 and (not self.recorder.rec_path.exists() or self.recorder.rec_path.stat().st_size == 0):
+                return False, "Recording is still buffering initial video frames. Please wait a few seconds."
+
+            spike_center = max(0.0, media_time - 5.0)
+            self.manager.add_log(f"[Manual Clip] Triggered for {self.name} at {media_time:.1f}s. Cutting 30s 9:16 vertical video...")
             self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
             return True, f"Manual clip scheduled for {self.name}! 9:16 vertical render will be ready in ~12s."
 
@@ -1236,7 +1317,7 @@ class CreatorSession:
                     return False, f"Could not connect stream for {self.name}: {msg}"
 
             self.custom_rec_active = True
-            self.custom_rec_start_stream_time = self.get_elapsed()
+            self.custom_rec_start_stream_time = self._current_rec_media_seconds()
             self.custom_rec_start_wall_time = time.time()
             self.manager.add_log(f"[{self.name}] Custom recording started at {self.custom_rec_start_stream_time:.1f}s.")
             return True, f"Custom recording started for {self.name} (Point A marked)."
@@ -1248,8 +1329,8 @@ class CreatorSession:
 
             self.custom_rec_active = False
             start_t = self.custom_rec_start_stream_time
-            elapsed = self.get_elapsed()
-            end_t = elapsed if elapsed > start_t else start_t + max(3.0, self.custom_rec_start_wall_time and (time.time() - self.custom_rec_start_wall_time) or 3.0)
+            elapsed = self._current_rec_media_seconds()
+            end_t = elapsed if elapsed > start_t else start_t + max(3.0, (time.time() - self.custom_rec_start_wall_time) if self.custom_rec_start_wall_time else 3.0)
             dur = max(3.0, end_t - start_t)
             now_wall = time.time()
 
@@ -1289,6 +1370,8 @@ class CreatorSession:
         time.sleep(4.0)
 
         source_rec = rec_path or (self.recorder.rec_path if self.recorder else None)
+        if source_rec and not source_rec.exists() and source_rec.with_suffix(".mp4").exists():
+            source_rec = source_rec.with_suffix(".mp4")
         if not source_rec or not source_rec.exists() or source_rec.stat().st_size == 0:
             self.manager.add_log(f"[Custom Rec Error] Recording source for {self.name} not found.")
             raise RuntimeError("Recording source missing or stream offline.")
@@ -1296,6 +1379,15 @@ class CreatorSession:
         resolved_rec = source_rec.resolve()
         with _PROTECTED_RECORDINGS_LOCK:
             _PROTECTED_RECORDING_PATHS.add(resolved_rec)
+
+        actual_dur = probe_media_duration(source_rec)
+        if actual_dur is not None and actual_dur >= 1.5:
+            end_t = min(end_t, actual_dur)
+            start_t = max(0.0, min(start_t, max(0.0, actual_dur - 1.0)))
+            if end_t - start_t < 1.0:
+                end_t = actual_dur
+                start_t = max(0.0, actual_dur - duration)
+            duration = max(1.0, end_t - start_t)
 
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + secrets.token_hex(2)
         target_dir = self.manager.clips_dir / self.name
@@ -1353,7 +1445,37 @@ class CreatorSession:
                 _PROTECTED_RECORDING_PATHS.discard(resolved_rec)
 
     def tick(self, now: float):
+        should_resolve_yt = False
         with self._state_lock:
+            if self.is_running and self.recorder and not self.recorder.is_alive() and not self._recorder_exit_logged:
+                self._recorder_exit_logged = True
+                reason = self.recorder.last_error or "stream went offline or ended"
+                self.manager.add_log(f"[Streamlink] Recording ended for {self.name}: {reason}")
+                if self.clip_processor:
+                    self.clip_processor.stop()
+                self._finalize_session_async(self.recorder, self.clip_processor)
+
+            if (
+                self.is_running
+                and self.platform == "youtube"
+                and not self.youtube_video_id
+                and not self._yt_resolve_inflight
+                and (now - self._last_yt_resolve_at) >= 20.0
+            ):
+                should_resolve_yt = True
+            elif (
+                self.is_running
+                and self.platform == "youtube"
+                and self.youtube_video_id
+                and (not self.chat_listener or not getattr(self.chat_listener, "running", False))
+                and (now - self._last_yt_resolve_at) >= 20.0
+            ):
+                self._last_yt_resolve_at = now
+                self.chat_listener = YouTubeChatListener(video_id=self.youtube_video_id, on_log=self.manager.add_log)
+                self.chat_listener.start()
+                self.is_monitoring_chat = True
+                self.manager.add_log(f"[YouTube Chat] Reconnected live chat listener ({self.youtube_video_id}) for {self.name}.")
+
             elapsed_in_bucket = now - self.last_bucket_time
             if self.chat_listener and hasattr(self.chat_listener, "get_messages_in_interval"):
                 current_msgs = self.chat_listener.get_messages_in_interval(self.last_bucket_time, now)
@@ -1365,7 +1487,7 @@ class CreatorSession:
             if elapsed_in_bucket >= 10.0:
                 self.last_bucket_time = now
                 count = current_msgs
-                stream_time = self.get_elapsed()
+                stream_time = self._current_rec_media_seconds()
 
                 if self.detector:
                     is_spike, med, threshold = self.detector.evaluate_bucket(count, stream_time)
@@ -1390,6 +1512,8 @@ class CreatorSession:
                         spike_center = max(0.0, stream_time - 5.0)
                         self.manager.add_log(f"[{self.name}] Cutting 9:16 vertical clip into clips/{self.name}/...")
                         self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
+        if should_resolve_yt:
+            self._resolve_youtube_live_id_async()
 
 
 class WatcherManager:
@@ -1461,17 +1585,30 @@ class WatcherManager:
             "MrBeast": {"name": "MrBeast", "platform": "youtube", "handle": "https://www.youtube.com/@MrBeast", "avatar": "/static/avatars/mrbeast.png"},
         }
         loaded = {}
+        repaired = False
         with get_db() as conn:
             rows = conn.execute(
                 "SELECT name, platform, handle, avatar FROM creators WHERE user_id = ? ORDER BY id ASC",
                 (self.user_id,),
             ).fetchall()
             for r in rows:
-                loaded[r["name"]] = {
-                    "name": r["name"],
-                    "platform": r["platform"],
-                    "handle": r["handle"],
-                    "avatar": r["avatar"],
+                c_name = r["name"]
+                c_plat = r["platform"]
+                c_handle = r["handle"]
+                c_avatar = r["avatar"]
+                # Repair previously misclassified youtube_<id> records that raced against select
+                yt_name_match = re.fullmatch(r"youtube_([a-zA-Z0-9_-]{11})", c_name or "", re.IGNORECASE)
+                if yt_name_match and c_plat == "twitch" and f"youtube_{yt_name_match.group(1)}".lower() in (c_handle or "").lower():
+                    vid = yt_name_match.group(1)
+                    c_plat = "youtube"
+                    c_handle = f"https://www.youtube.com/watch?v={vid}"
+                    c_avatar = "/static/avatars/default.svg"
+                    repaired = True
+                loaded[c_name] = {
+                    "name": c_name,
+                    "platform": c_plat,
+                    "handle": c_handle,
+                    "avatar": c_avatar,
                 }
             if not loaded:
                 for c in default_creators.values():
@@ -1480,6 +1617,9 @@ class WatcherManager:
                         (self.user_id, c["name"], c["platform"], c["handle"], c["avatar"]),
                     )
                 return default_creators
+        if repaired:
+            self.creators = loaded
+            self._save_creators()
         return loaded
 
     def _save_creators(self):
@@ -1731,7 +1871,24 @@ class WatcherManager:
                 if c_name.lower() == key or c_handle == key or (parsed_disp and (c_name.lower() == parsed_disp or c_handle_disp == parsed_disp)):
                     if c_name.lower() not in self.sessions:
                         self.sessions[c_name.lower()] = CreatorSession(c_name, c_info, self)
-                    return self.sessions[c_name.lower()]
+                    sess = self.sessions[c_name.lower()]
+                    # Upgrade session handle/platform when caller passes an explicit canonical URL (e.g. YouTube/Kick)
+                    if (
+                        ("youtube.com" in key or "youtu.be" in key or "kick.com" in key or parsed["platform"] != "twitch")
+                        and (c_info.get("platform") != parsed["platform"] or c_info.get("handle", "").lower().startswith("https://twitch.tv/youtube_"))
+                    ):
+                        c_info["platform"] = parsed["platform"]
+                        c_info["handle"] = parsed["stream_url"]
+                        if parsed["platform"] != "twitch":
+                            c_info["avatar"] = "/static/avatars/default.svg"
+                        sess.info = c_info
+                        sess.platform = parsed["platform"]
+                        sess.handle = parsed["stream_url"]
+                        sess.stream_url = parsed["stream_url"]
+                        if parsed.get("youtube_video_id"):
+                            sess.youtube_video_id = parsed["youtube_video_id"]
+                        self._save_creators()
+                    return sess
 
             disp_name = re.sub(r"[^a-zA-Z0-9 _.-]", "_", parsed["display_name"]).strip("._ ") or "creator"
             try:
@@ -1754,14 +1911,14 @@ class WatcherManager:
         with self.lock:
             session = self.get_session(name_or_target)
             self.active_creator = session.name
-            session.ensure_chat_listener()
-            return True, f"Now monitoring chat for {session.name}"
+        session.ensure_chat_listener()
+        return True, f"Now monitoring chat for {session.name}"
 
     def start(self, target: str, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur"):
         with self.lock:
             session = self.get_session(target)
             self.active_creator = session.name
-            return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model, layout=layout)
+        return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model, layout=layout)
 
     def stop(self, target: Optional[str] = None):
         with self.lock:
@@ -1771,7 +1928,7 @@ class WatcherManager:
                 if not self.active_creator:
                     return False, "No active creator selected."
                 session = self.get_session(self.active_creator)
-            return session.stop()
+        return session.stop()
 
     def manual_clip(self, target: Optional[str] = None):
         with self.lock:
@@ -1781,7 +1938,7 @@ class WatcherManager:
                 if not self.active_creator:
                     return False, "No active creator selected."
                 session = self.get_session(self.active_creator)
-            return session.manual_clip()
+        return session.manual_clip()
 
     def start_custom_record(self, target: Optional[str] = None):
         with self.lock:
@@ -1791,7 +1948,7 @@ class WatcherManager:
                 if not self.active_creator:
                     return False, "No active creator selected."
                 session = self.get_session(self.active_creator)
-            return session.start_custom_record()
+        return session.start_custom_record()
 
     def stop_custom_record(self, target: Optional[str] = None):
         with self.lock:
@@ -1801,7 +1958,7 @@ class WatcherManager:
                 if not self.active_creator:
                     return False, "No active creator selected."
                 session = self.get_session(self.active_creator)
-            return session.stop_custom_record()
+        return session.stop_custom_record()
 
     def get_status(self):
         now = time.time()
@@ -1943,22 +2100,33 @@ class WatcherManager:
         # Match recordings case-insensitively across creators
         all_rec_files = []
         if self.rec_dir.exists():
-            for rf in self.rec_dir.glob("*.mp4"):
-                try:
-                    rst = rf.stat()
-                    if rf.is_file() and rst.st_size > 100000:
-                        all_rec_files.append((rst, rf))
-                except OSError:
-                    continue
+            for ext in ("*.mp4", "*.ts"):
+                for rf in self.rec_dir.glob(ext):
+                    try:
+                        rst = rf.stat()
+                        if rf.is_file() and rst.st_size > 100000:
+                            all_rec_files.append((rst, rf))
+                    except OSError:
+                        continue
+
+        rec_creator_names = set()
+        for _, rf in all_rec_files:
+            matched_creator = next((cn for cn in creators_snapshot if rf.name.lower().startswith(f"{cn.lower()}_")), None)
+            if matched_creator:
+                rec_creator_names.add(matched_creator)
+            else:
+                inferred = re.sub(r"_\d{8}_\d{6}\.(?:mp4|ts)$", "", rf.name, flags=re.IGNORECASE)
+                if inferred:
+                    rec_creator_names.add(inferred)
 
         sessions = []
-        creators_with_clips = sorted(list(set(c["streamer"] for c in clips)))
-        for creator_name in creators_with_clips:
+        creators_with_media = sorted(list(set(c["streamer"] for c in clips) | rec_creator_names))
+        for creator_name in creators_with_media:
             c_clips = [c for c in clips if c["streamer"] == creator_name]
             c_info = creators_snapshot.get(creator_name, {})
-            c_platform = c_info.get("platform", "twitch")
+            c_platform = c_info.get("platform", "youtube" if creator_name.lower().startswith("youtube_") else "twitch")
 
-            title = f"{creator_name} clips"
+            title = f"{creator_name} clips" if c_clips else f"{creator_name} recording"
             category = c_platform.capitalize()
             thumb = get_session_thumbnail(creator_name, user_id=self.user_id, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
             is_live = self.is_creator_live(creator_name, c_platform)
@@ -1966,11 +2134,11 @@ class WatcherManager:
             prefix = f"{creator_name.lower()}_"
             matched_recs = sorted(
                 [(rst, rf) for rst, rf in all_rec_files if rf.name.lower().startswith(prefix)],
-                key=lambda pair: pair[0].st_size,
+                key=lambda pair: (pair[1].suffix.lower() == ".mp4", pair[0].st_size),
                 reverse=True,
             )
             recording_pair = matched_recs[0] if matched_recs else None
-            rec_url = f"/rec/user_{self.user_id}/{recording_pair[1].name}" if recording_pair else ""
+            rec_url = f"/rec/user_{self.user_id}/{recording_pair[1].name}" if (recording_pair and recording_pair[1].suffix.lower() == ".mp4") else ""
             dur_str = _media_duration(recording_pair[1], recording_pair[0].st_mtime_ns) if recording_pair else "—"
             sess_obj = sessions_snapshot.get(creator_name.lower())
 
@@ -2472,6 +2640,8 @@ class StartRequest(BaseModel):
 
 class SelectCreatorRequest(BaseModel):
     name: str
+    handle: str = ""
+    platform: str = ""
 
 
 class AddCreatorRequest(BaseModel):
@@ -2683,7 +2853,8 @@ async def api_upload_video(
 @app.post("/api/creators/select")
 def api_select_creator(req: SelectCreatorRequest, user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
-    success, msg = manager.set_active_creator(req.name)
+    target = req.handle.strip() if req.handle.strip() else req.name
+    success, msg = manager.set_active_creator(target)
     return {"status": "ok" if success else "error", "message": msg}
 
 

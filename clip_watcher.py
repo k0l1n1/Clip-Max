@@ -67,17 +67,19 @@ def resolve_stream_target(target: str) -> dict:
     """
     t = (target or "").strip()
     t_low = t.lower()
-    raw_yt_id = extract_youtube_video_id(t)
+    raw_yt_match = re.fullmatch(r"youtube_([a-zA-Z0-9_-]{11})", t, re.IGNORECASE)
+    raw_yt_id = raw_yt_match.group(1) if raw_yt_match else extract_youtube_video_id(t)
     # Twitch handles only allow [a-zA-Z0-9_], whereas bare 11-char YT IDs without URL need '-' to disambiguate
     is_yt = (
         ("youtube.com" in t_low)
         or ("youtu.be" in t_low)
+        or (raw_yt_match is not None)
         or (raw_yt_id is not None and "-" in t and "/" not in t)
     )
     is_kick = "kick.com" in t_low
 
     if is_yt:
-        vid_id = extract_youtube_video_id(t)
+        vid_id = raw_yt_id if raw_yt_match else extract_youtube_video_id(t)
         if vid_id:
             stream_url = f"https://www.youtube.com/watch?v={vid_id}"
             display_name = f"youtube_{vid_id}"
@@ -129,10 +131,11 @@ class TwitchIRCListener(threading.Thread):
     IRC_SERVER = "irc.chat.twitch.tv"
     IRC_PORT = 6667
 
-    def __init__(self, channel: str, nick: str = "justinfan12345"):
+    def __init__(self, channel: str, nick: str = "justinfan12345", on_log=None):
         super().__init__(daemon=True, name="TwitchIRCListener")
         self.channel = channel.lower().lstrip("#")
         self.nick = nick
+        self.on_log = on_log
         self.running = False
         self._stop_event = threading.Event()
         self._sock_lock = threading.Lock()
@@ -141,6 +144,14 @@ class TwitchIRCListener(threading.Thread):
         self._message_times = collections.deque()
         self.connected_event = threading.Event()
         self.reconnect_delay = 5
+
+    def _log(self, msg: str):
+        print(msg)
+        if self.on_log:
+            try:
+                self.on_log(msg)
+            except Exception:
+                pass
 
     def stop(self):
         self.running = False
@@ -225,7 +236,7 @@ class TwitchIRCListener(threading.Thread):
 
             except Exception as e:
                 if self.running:
-                    print(f"[Twitch IRC] Warning: Connection error ({e}). Reconnecting in {self.reconnect_delay}s...")
+                    self._log(f"[Twitch IRC] Connection warning ({e}). Reconnecting in {self.reconnect_delay}s...")
                     self._stop_event.wait(self.reconnect_delay)
             finally:
                 with self._sock_lock:
@@ -252,48 +263,76 @@ class YouTubeChatListener(threading.Thread):
     streaming messages and tracking timestamps for bucket evaluation.
     """
 
-    def __init__(self, video_id: str):
+    def __init__(self, video_id: str, on_log=None):
         super().__init__(daemon=True, name="YouTubeChatListener")
         self.video_id = video_id
+        self.on_log = on_log
         self.running = False
+        self._stop_event = threading.Event()
         self._message_lock = threading.Lock()
         self._message_times = collections.deque()
         self.chat = None
         self.connected_event = threading.Event()
 
+    def _log(self, msg: str):
+        print(msg)
+        if self.on_log:
+            try:
+                self.on_log(msg)
+            except Exception:
+                pass
+
     def stop(self):
         self.running = False
-        if self.chat:
+        self._stop_event.set()
+        chat = self.chat
+        if chat:
             try:
-                self.chat.terminate()
+                chat.terminate()
             except Exception:
                 pass
 
     def run(self):
         self.running = True
+        self._stop_event.clear()
+        chat = None
         try:
             import pytchat
 
             print(f"[YouTube Chat] Connecting to live chat for video: {self.video_id}...")
-            self.chat = pytchat.create(video_id=self.video_id, interruptable=False)
-            print(f"[YouTube Chat] Connected! Listening to chat...")
+            chat = pytchat.create(video_id=self.video_id, interruptable=False)
+            self.chat = chat
+            if not self.running:
+                return
+            self._log(f"[YouTube Chat] Connected to live chat ({self.video_id}).")
             self.connected_event.set()
 
-            while self.running and self.chat.is_alive():
-                data = self.chat.get()
+            while self.running and chat.is_alive():
+                data = chat.get()
                 now = time.time()
-                if data and data.items:
+                items = getattr(data, "items", None) if data else None
+                if items:
                     with self._message_lock:
-                        for _ in data.items:
+                        for _ in items:
                             self._message_times.append(now)
-                time.sleep(1.0)
+                if self._stop_event.wait(0.8):
+                    break
 
+            if self.running and callable(getattr(chat, "raise_for_status", None)):
+                chat.raise_for_status()
         except Exception as e:
             if self.running:
-                print(f"[YouTube Chat] Live chat error ({e})")
+                self._log(f"[YouTube Chat] Live chat error ({e})")
         finally:
             self.running = False
             self.connected_event.clear()
+            if chat:
+                try:
+                    chat.terminate()
+                except Exception:
+                    pass
+            if self.chat is chat:
+                self.chat = None
 
     def get_messages_in_interval(self, start_time: float, end_time: float) -> int:
         with self._message_lock:
@@ -303,44 +342,86 @@ class YouTubeChatListener(threading.Thread):
             return sum(1 for t in self._message_times if start_time <= t < end_time)
 
 
+def find_streamlink_base_cmd() -> list[str]:
+    """Resolve the streamlink executable command across PATH and active virtualenvs."""
+    which_sl = shutil.which("streamlink")
+    if which_sl:
+        return [which_sl]
+    py_dir = Path(sys.executable).parent
+    for candidate in (
+        py_dir / "streamlink.exe",
+        py_dir / "streamlink",
+        py_dir / "Scripts" / "streamlink.exe",
+        py_dir / "bin" / "streamlink",
+    ):
+        if candidate.exists():
+            return [str(candidate)]
+    return [sys.executable, "-m", "streamlink"]
+
+
+def probe_media_duration(path: Path) -> float | None:
+    """Return actual recorded media duration in seconds using ffprobe, or None if unavailable."""
+    if not path or not path.exists():
+        return None
+    try:
+        if path.stat().st_size <= 0:
+            return None
+        output = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                str(path),
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            text=True,
+        )
+        val = float(output.strip())
+        if val > 0 and val < 86400 * 7:
+            return val
+    except Exception:
+        pass
+    return None
+
+
 class StreamRecorder:
     """
-    Spawns streamlink to record the live stream (Twitch or YouTube) to rec/.
-    Tracks stream start time and process health.
+    Spawns streamlink to record the live stream (Twitch, YouTube, or Kick) to MPEG-TS
+    during capture so clips can be cut incrementally, then remuxes cleanly to faststart MP4.
     """
 
-    def __init__(self, target_info: dict, quality: str = "best", rec_dir: Path | None = None):
+    def __init__(self, target_info: dict, quality: str = "best", rec_dir: Path | None = None, on_log=None):
         self.target_info = target_info
         self.stream_url = target_info["stream_url"]
         self.display_name = target_info["display_name"]
         self.quality = quality
         self.rec_dir = rec_dir if rec_dir is not None else DEFAULT_REC_DIR
         self.rec_dir.mkdir(parents=True, exist_ok=True)
+        self.on_log = on_log
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.rec_path = self.rec_dir / f"{self.display_name}_{timestamp}.mp4"
+        self.rec_path = self.rec_dir / f"{self.display_name}_{timestamp}.ts"
+        self.final_mp4_path = self.rec_path.with_suffix(".mp4")
         self.process = None
         self.start_time = None
+        self.first_bytes_time = None
         self.last_error = ""
         self._logger_thread = None
 
+    def _log(self, msg: str):
+        print(msg)
+        if self.on_log:
+            try:
+                self.on_log(msg)
+            except Exception:
+                pass
+
     def _get_streamlink_cmd(self) -> list[str]:
-        base_cmd = []
-        which_sl = shutil.which("streamlink")
-        if which_sl:
-            base_cmd = [which_sl]
-        else:
-            py_dir = Path(sys.executable).parent
-            for candidate in (
-                py_dir / "streamlink.exe",
-                py_dir / "streamlink",
-                py_dir / "Scripts" / "streamlink.exe",
-                py_dir / "bin" / "streamlink",
-            ):
-                if candidate.exists():
-                    base_cmd = [str(candidate)]
-                    break
-        if not base_cmd:
-            base_cmd = [sys.executable, "-m", "streamlink"]
+        base_cmd = find_streamlink_base_cmd()
 
         cmd = base_cmd + [
             self.stream_url,
@@ -348,6 +429,10 @@ class StreamRecorder:
             "-o",
             str(self.rec_path),
             "--force",
+            "--ffmpeg-fout",
+            "mpegts",
+            "--retry-open",
+            "3",
         ]
 
         if self.target_info["platform"] == "twitch":
@@ -357,8 +442,9 @@ class StreamRecorder:
 
     def start(self) -> bool:
         cmd = self._get_streamlink_cmd()
-        print(f"[Streamlink] Recording: {self.stream_url} ({self.quality}) -> {self.rec_path}")
+        self._log(f"[Streamlink] Recording: {self.stream_url} ({self.quality}) -> {self.rec_path.name}")
         self.start_time = time.time()
+        self.first_bytes_time = None
         self.last_error = ""
         try:
             self.process = subprocess.Popen(
@@ -372,7 +458,7 @@ class StreamRecorder:
             )
         except Exception as e:
             self.last_error = str(e)
-            print(f"[Error] Failed to spawn streamlink ({e})")
+            self._log(f"[Streamlink Error] Failed to spawn streamlink ({e})")
             return False
 
         def _read_output():
@@ -384,10 +470,17 @@ class StreamRecorder:
                     line_str = line.strip()
                     if line_str:
                         low = line_str.lower()
-                        if "error:" in low or "no playable streams" in low:
+                        if "error:" in low or "no playable streams" in low or "protected videos" in low:
                             self.last_error = line_str
-                        if "error:" in low or "warning" in low or "available streams" in low:
-                            print(f"[Streamlink] {line_str}")
+                        if (
+                            "error:" in low
+                            or "warning" in low
+                            or "available streams" in low
+                            or "opening stream:" in low
+                            or "writing output" in low
+                            or "protected videos" in low
+                        ):
+                            self._log(f"[Streamlink] {line_str}")
             except Exception:
                 pass
             finally:
@@ -408,11 +501,21 @@ class StreamRecorder:
     def get_elapsed_stream_time(self) -> float:
         if not self.start_time:
             return 0.0
+        # Prefer actual buffered media timestamp when written so Streamlink handshake delay doesn't overshoot EOF
+        if self.rec_path.exists():
+            try:
+                size = self.rec_path.stat().st_size
+                if size > 0 and self.first_bytes_time is None:
+                    self.first_bytes_time = time.time()
+            except OSError:
+                pass
+        if self.first_bytes_time is not None:
+            return max(0.0, time.time() - self.first_bytes_time)
         return max(0.0, time.time() - self.start_time)
 
     def stop(self):
         if self.process and self.is_alive():
-            print("[Streamlink] Stopping recording...")
+            self._log("[Streamlink] Stopping recording...")
             self.process.terminate()
             try:
                 self.process.wait(timeout=5)
@@ -423,7 +526,45 @@ class StreamRecorder:
                 except Exception:
                     pass
         if self._logger_thread and self._logger_thread.is_alive():
-            self._logger_thread.join(timeout=1.0)
+            self._logger_thread.join(timeout=1.5)
+
+    def finalize_mp4(self, keep_source: bool = False) -> Path | None:
+        """Remux finished MPEG-TS capture into a browser-playable faststart MP4."""
+        if not self.rec_path.exists() or self.rec_path.stat().st_size < 1024:
+            if self.rec_path.exists() and self.rec_path.stat().st_size == 0 and not keep_source:
+                try:
+                    self.rec_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return None
+        if self.rec_path.suffix.lower() == ".mp4":
+            return self.rec_path
+
+        out_mp4 = self.final_mp4_path
+        staging = out_mp4.with_suffix(".mp4.tmp")
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(self.rec_path),
+            "-c", "copy",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            str(staging),
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
+            if res.returncode == 0 and staging.exists() and staging.stat().st_size > 1024:
+                staging.replace(out_mp4)
+                if not keep_source:
+                    self.rec_path.unlink(missing_ok=True)
+                self._log(f"[Streamlink] Finalized playable MP4: {out_mp4.name}")
+                return out_mp4
+            self._log(f"[Streamlink Warning] Could not remux TS to MP4 cleanly: {res.stderr[-250:]}")
+        except Exception as e:
+            self._log(f"[Streamlink Warning] MP4 finalization skipped: {e}")
+        finally:
+            if staging.exists():
+                staging.unlink(missing_ok=True)
+        return None
 
 
 class SpikeDetector:
@@ -563,13 +704,13 @@ class ClipProcessor:
             now = time.time()
             wait_needed = task["ready_wall_time"] - now
             if wait_needed > 0 and self.running:
-                print(f"[Clip #{task['clip_id']}] Waiting {wait_needed:.1f}s for recording buffer...")
+                self.log(f"[Clip #{task['clip_id']}] Waiting {wait_needed:.1f}s for recording buffer...")
                 self._stop_event.wait(wait_needed)
 
             try:
                 self._cut_and_transcribe(task)
             except Exception as e:
-                print(f"[Clip #{task['clip_id']}] Error: {e}")
+                self.log(f"[Clip #{task['clip_id']}] Error: {e}")
             finally:
                 self.work_queue.task_done()
 
@@ -582,11 +723,23 @@ class ClipProcessor:
         staging_clip_path = self.clips_dir / f"{stem}.mp4.tmp"
         out_srt_path = self.clips_dir / f"{stem}.srt"
 
-        if not self.rec_path.exists() or self.rec_path.stat().st_size == 0:
-            print(f"[Clip #{clip_id}] Recording file {self.rec_path} empty or missing.")
+        source_path = self.rec_path if self.rec_path.exists() else self.rec_path.with_suffix(".mp4")
+        if not source_path.exists() or source_path.stat().st_size == 0:
+            self.log(f"[Clip #{clip_id}] Recording file {source_path.name} empty or missing.")
             return
 
-        print(f"[FFmpeg] Cutting Clip #{clip_id}: {out_clip_path.name} (start: {start_time:.1f}s, dur: {duration:.1f}s, 9:16 layout={self.layout})...")
+        actual_dur = probe_media_duration(source_path)
+        if actual_dur is not None:
+            if actual_dur < 1.5:
+                self.log(f"[Clip #{clip_id}] Skipped: recording only has {actual_dur:.1f}s of buffered media.")
+                return
+            end_time = min(start_time + duration, actual_dur)
+            if end_time - start_time < 5.0:
+                end_time = actual_dur
+                start_time = max(0.0, actual_dur - duration)
+            duration = max(1.0, end_time - start_time)
+
+        self.log(f"[FFmpeg] Cutting Clip #{clip_id}: {out_clip_path.name} (start: {start_time:.1f}s, dur: {duration:.1f}s, 9:16 layout={self.layout})...")
 
         filter_complex = build_vertical_filter_complex(self.layout)
 
@@ -595,7 +748,7 @@ class ClipProcessor:
             "-y",
             "-ss", f"{start_time:.2f}",
             "-t", f"{duration:.2f}",
-            "-i", str(self.rec_path),
+            "-i", str(source_path),
             "-filter_complex", filter_complex,
             "-map", "[v]",
             "-map", "0:a?",
@@ -905,7 +1058,10 @@ def main():
     if target_info["platform"] == "youtube" and not target_info.get("youtube_video_id"):
         print(f"[YouTube] Resolving live video ID for {target_info['stream_url']}...")
         try:
-            probe = subprocess.run(["streamlink", "--json", target_info["stream_url"]], capture_output=True, text=True)
+            probe = subprocess.run(
+                find_streamlink_base_cmd() + ["--json", target_info["stream_url"]],
+                capture_output=True, text=True, timeout=15,
+            )
             meta = json.loads(probe.stdout)
             yt_id = meta.get("metadata", {}).get("id")
             if yt_id:
@@ -1024,6 +1180,7 @@ def main():
         recorder.stop()
         clip_processor.stop()
         clip_processor.work_queue.join()
+        recorder.finalize_mp4()
         print("[Shutdown] Complete.")
 
 

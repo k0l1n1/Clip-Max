@@ -119,3 +119,27 @@ def test_gemini_save_and_delete_resets_provider(client):
     ai_after = client.get("/api/settings/ai").json()
     assert ai_after["provider"] == "builtin"
     assert ai_after["has_saved_secret"] is False
+
+
+def test_repairs_legacy_twitch_youtube_creator(client):
+    user = server._get_default_user()
+    with server.get_db() as conn:
+        conn.execute(
+            "INSERT INTO creators (user_id, name, platform, handle, avatar) VALUES (?, ?, ?, ?, ?)",
+            (user["id"], "youtube_1wecsngzcfc", "twitch", "https://twitch.tv/youtube_1wecsngzcfc", ""),
+        )
+    mgr = server.get_user_manager(user["id"])
+    info = mgr.creators["youtube_1wecsngzcfc"]
+    assert info["platform"] == "youtube"
+    assert info["handle"] == "https://www.youtube.com/watch?v=1wecsngzcfc"
+
+
+def test_finished_recording_visible_in_sessions_without_clips(client):
+    user = server._get_default_user()
+    mgr = server.get_user_manager(user["id"])
+    rec_file = mgr.rec_dir / "IShowSpeed_20261230_120000.mp4"
+    rec_file.write_bytes(b"\x00" * 150_000)
+    status = client.get("/api/status").json()
+    matched = [s for s in status["sessions"] if s["streamer"] == "IShowSpeed"]
+    assert len(matched) == 1
+    assert matched[0]["recording_url"] == f"/rec/user_{user['id']}/{rec_file.name}"

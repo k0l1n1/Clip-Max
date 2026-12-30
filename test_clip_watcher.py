@@ -18,10 +18,12 @@ from pathlib import Path
 from clip_watcher import (
     ClipProcessor,
     SpikeDetector,
+    StreamRecorder,
     TwitchIRCListener,
     YouTubeChatListener,
     build_vertical_filter_complex,
     burn_clip_overlays,
+    probe_media_duration,
     resolve_stream_target,
     trim_clip_file,
 )
@@ -224,10 +226,71 @@ class TestStreamResolutionAndShutdown(unittest.TestCase):
         self.assertEqual(r2["platform"], "youtube")
         self.assertEqual(r2["display_name"], "IShowSpeed")
 
+        # Internal youtube_<video_id> display name must stay YouTube, never Twitch
+        r2b = resolve_stream_target("youtube_1wecsngzcfc")
+        self.assertEqual(r2b["platform"], "youtube")
+        self.assertEqual(r2b["youtube_video_id"], "1wecsngzcfc")
+        self.assertEqual(r2b["stream_url"], "https://www.youtube.com/watch?v=1wecsngzcfc")
+
         # Kick URL with query params
         r3 = resolve_stream_target("https://kick.com/xqc?ref=home")
         self.assertEqual(r3["platform"], "kick")
         self.assertEqual(r3["display_name"], "xqc")
+
+    def test_stream_recorder_mpegts_and_finalize_mp4(self):
+        with tempfile.TemporaryDirectory() as td:
+            rec_dir = Path(td)
+            target = resolve_stream_target("https://www.youtube.com/watch?v=1wecsngzcfc")
+            recorder = StreamRecorder(target_info=target, quality="720p60,best", rec_dir=rec_dir)
+            cmd = recorder._get_streamlink_cmd()
+            self.assertEqual(recorder.rec_path.suffix, ".ts")
+            self.assertIn("--ffmpeg-fout", cmd)
+            self.assertIn("mpegts", cmd)
+            self.assertIn("--retry-open", cmd)
+
+            # Create synthetic MPEG-TS recording and verify faststart MP4 remux
+            res = subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "testsrc=duration=4:size=320x240:rate=15",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                    "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-f", "mpegts", str(recorder.rec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            final_mp4 = recorder.finalize_mp4()
+            self.assertIsNotNone(final_mp4)
+            self.assertTrue(final_mp4.exists() and final_mp4.stat().st_size > 1024)
+            self.assertFalse(recorder.rec_path.exists())
+            dur = probe_media_duration(final_mp4)
+            self.assertIsNotNone(dur)
+            self.assertGreater(dur, 3.0)
+
+    def test_clip_processor_clamps_spike_past_eof(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ts_path = td_path / "live_sample.ts"
+            res = subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=15",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+                    "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-f", "mpegts", str(ts_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            p = ClipProcessor(rec_path=ts_path, streamer_name="s", clips_dir=td_path / "clips", enable_whisper=False)
+            p.schedule_clip(45.0, trigger_wall_time=time.time() - 20.0)
+            p.stop()
+            p.work_queue.join()
+            p.worker_thread.join(timeout=15.0)
+            cuts = list((td_path / "clips" / "s").glob("*.mp4"))
+            self.assertEqual(len(cuts), 1)
+            self.assertGreater(cuts[0].stat().st_size, 1024)
 
     def test_youtube_chat_listener_interruptable_false(self):
         import types

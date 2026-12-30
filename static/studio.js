@@ -12,6 +12,7 @@
     let subtitleLoadSeq = 0;
     let modalSubtitleSeq = 0;
     let lastModalTrigger = null;
+    let activeYouTubeEmbedId = null;
 
     function initChart() {
       const canvas = document.getElementById('chatChart');
@@ -79,10 +80,11 @@
     }
 
     // View Routing: 'HOME' | 'STREAMER' | 'ALL'
-    function switchView(viewName, creatorData = null) {
+    function switchView(viewName, creatorData = null, skipSelect = false) {
       if (currentView === 'STREAMER' && viewName !== 'STREAMER') {
         document.getElementById('stream-frame').removeAttribute('src');
         document.getElementById('clip-player').pause();
+        activeYouTubeEmbedId = null;
       }
       currentView = viewName;
       if (viewName !== 'STREAMER') {
@@ -123,7 +125,7 @@
         allBtn.className = allInactiveClass;
 
         if (creatorData) {
-          setupStreamerProfile(creatorData);
+          setupStreamerProfile(creatorData, skipSelect);
         }
         if (!chartInstance) initChart();
         requestAnimationFrame(() => chartInstance?.resize());
@@ -175,10 +177,11 @@
       return matched;
     }
 
-    function setupStreamerProfile(c) {
+    function setupStreamerProfile(c, skipSelect = false) {
       activeCreator = c.name;
       activeWatcherTarget = c.handle || c.name;
       activeWatcherPlatform = c.platform || 'twitch';
+      activeYouTubeEmbedId = null;
 
       document.getElementById('streamer-name-header').textContent = c.name;
       const liveBadge = document.getElementById('streamer-live-badge');
@@ -194,12 +197,14 @@
       updatePlayerEmbed(c.platform === 'upload' ? '' : (c.handle || c.name), c.platform);
       renderClipsList();
 
-      // Immediately connect live chat velocity monitoring to this creator
-      fetch('/api/creators/select', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: c.name })
-      }).then(() => pollStatus()).catch(e => console.error(e));
+      if (!skipSelect) {
+        // Immediately connect live chat velocity monitoring to this creator
+        fetch('/api/creators/select', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: c.name, handle: c.handle || '', platform: c.platform || '' })
+        }).then(() => pollStatus()).catch(e => console.error(e));
+      }
     }
 
     // Home Card Action: Paste link and Click Make Clips -> Redirects to Streamer Profile & Starts
@@ -215,8 +220,8 @@
 
       const matchedCreator = resolveCreatorMatch(target);
 
-      // 1. Redirect to Streamer View
-      switchView('STREAMER', matchedCreator);
+      // 1. Redirect to Streamer View (skip parallel select call to avoid racing /api/start)
+      switchView('STREAMER', matchedCreator, true);
 
       // 2. Start Watching automatically (embed already updated by switchView)
       startStreamerWatcher(target, true);
@@ -582,6 +587,17 @@
       if (liveBadge) {
         if (curCreatorObj && curCreatorObj.is_live) liveBadge.classList.remove('hidden');
         else liveBadge.classList.add('hidden');
+      }
+
+      // Activate YouTube live embed automatically once @Channel/live resolves to a broadcast ID
+      if (
+        currentView === 'STREAMER'
+        && data.platform === 'youtube'
+        && data.youtube_video_id
+        && (data.target_name || '').toLowerCase() === (activeCreator || '').toLowerCase()
+        && activeYouTubeEmbedId !== data.youtube_video_id
+      ) {
+        updatePlayerEmbed(`https://www.youtube.com/watch?v=${data.youtube_video_id}`, 'youtube');
       }
 
       // Update Custom Range Recording button state
@@ -1002,6 +1018,7 @@
           placeholder.innerHTML = `<p class="text-xs text-neutral-400">Live video preview loads once YouTube broadcast is active, or paste a watch URL.</p>`;
           return;
         }
+        activeYouTubeEmbedId = vidId;
         frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
       } else if (isKick) {
         const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
@@ -1296,7 +1313,7 @@
       }
 
       const matchedCreator = resolveCreatorMatch(target);
-      switchView('STREAMER', matchedCreator);
+      switchView('STREAMER', matchedCreator, true);
       startStreamerWatcher(target, true);
     }
 
