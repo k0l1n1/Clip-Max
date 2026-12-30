@@ -241,6 +241,8 @@
       formData.append("creator", creator);
       formData.append("whisper_model", model);
       formData.append("layout", layout);
+      formData.append("highlight", document.getElementById('audio-highlight').checked);
+      formData.append("face_crop", document.getElementById('face-crop').checked);
 
       showToast(`Uploading '${file.name}' to '${creator}' for 9:16 vertical conversion...`, "info");
 
@@ -390,7 +392,13 @@
       }
       if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
-      if (isCurRecording) {
+      if (curCreatorObj?.reconnecting) {
+        streamerPill.textContent = 'Reconnecting…';
+        btnStart.classList.add('hidden');
+        btnStop.classList.remove('hidden');
+        timer.textContent = '—';
+        liveDot.className = 'hidden';
+      } else if (isCurRecording) {
         streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-red-950/80 text-red-200 border border-red-800 shadow-sm";
         streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span><span class="font-bold">RECORDING #${escapeHtml(activeCreator)}</span>`;
         btnStart.classList.add('hidden');
@@ -1244,7 +1252,9 @@
           body: JSON.stringify({
             clip_url: currentModalVideoUrl,
             include_headline: true,
-            include_subtitles: true
+            include_subtitles: document.getElementById('caption-style').value !== 'off',
+            caption_style: document.getElementById('caption-style').value === 'off'
+              ? 'white' : document.getElementById('caption-style').value
           })
         });
         const data = await res.json();

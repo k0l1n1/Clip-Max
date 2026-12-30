@@ -129,3 +129,25 @@ def test_manual_cuts_and_pending_spikes_drain_on_stop(tmp_path, monkeypatch):
     processor.worker_thread.join(timeout=3)
     assert not processor.worker_thread.is_alive()
     assert [(t["start_time"], t["duration"]) for t in tasks] == [(5, 30), (17, 30)]
+
+
+def test_interrupted_capture_retries_then_honors_stop(studio):
+    assert studio.start("foo")[0]
+    session = studio.sessions["foo"]
+    session._finalize_session_async = Mock()
+    rec = session.recorder
+    rec.first_bytes_time = 1.0
+    rec.is_alive.return_value = False
+    session.tick(100)
+    assert session.retry_at == 105
+    session.tick(104)
+    assert server.StreamRecorder.call_count == 1
+    session.tick(105)
+    assert server.StreamRecorder.call_count == 2
+    rec.first_bytes_time = None
+    session.tick(110)
+    assert session.retry_at == 125
+    assert studio.control("stop", "foo")[0]
+    session.tick(126)
+    assert not session.is_running
+    assert server.StreamRecorder.call_count == 2

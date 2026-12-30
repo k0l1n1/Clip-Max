@@ -813,6 +813,7 @@ def burn_clip_overlays(
     output_path: Path,
     srt_path: Path | None = None,
     headline: str = "",
+    caption_style: str = "white",
 ) -> tuple[bool, str]:
     """
     Burns the viral headline banner and/or .srt subtitles directly into a 9:16 MP4 export
@@ -857,10 +858,12 @@ def burn_clip_overlays(
             )
 
         if use_srt:
+            color = "&H0000E5FF" if caption_style == "yellow" else "&H00FFFFFF"
+            size = 26 if caption_style == "large" else 20
             escaped_srt = _escape_filter_value(srt_path.name)
             vf_parts.append(
                 f"subtitles=filename='{escaped_srt}'{fonts_dir_opt}:force_style='"
-                "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
+                f"FontName=Arial,FontSize={size},PrimaryColour={color},"
                 "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
             )
 
@@ -1051,7 +1054,10 @@ def main():
     )
 
     args = parser.parse_args()
-    target_info = resolve_stream_target(args.target)
+    try:
+        target_info = resolve_stream_target(args.target)
+    except ValueError as error:
+        parser.error(str(error))
 
     # If YouTube target has no video_id yet (e.g. @Channel/live), probe streamlink for metadata
     if target_info["platform"] == "youtube" and not target_info.get("youtube_video_id"):

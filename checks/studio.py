@@ -74,7 +74,7 @@ def main():
         base = Path(scratch)
         app = base / "studio"
         app.mkdir()
-        for file in ("server.py", "clip_watcher.py"):
+        for file in ("server.py", "clip_watcher.py", "highlights.py"):
             shutil.copy(file, app)
         shutil.copytree("static", app / "static")
         # Exercise the optional transcription fallback without downloading models.

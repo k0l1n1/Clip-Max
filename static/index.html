@@ -227,6 +227,8 @@
                 <option value="blur">Blurred 9:16 (Default)</option>
                 <option value="split">Split-Screen (Facecam + Game)</option>
               </select>
+              <label class="upload-mode"><input id="audio-highlight" type="checkbox"> Upload loudest 30 s</label>
+              <label class="upload-mode" title="Requires opencv-python-headless. Overrides layout for uploads."><input id="face-crop" type="checkbox"> Face crop (OpenCV)</label>
             </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10 flex flex-col justify-between">
               <div>
@@ -674,6 +676,14 @@
           <span class="font-semibold text-neutral-300">Trim in seconds</span>
           <span id="trim-feedback" class="font-mono text-[10px] text-emerald-400 hidden"></span>
         </div>
+        <label class="caption-choice">Export captions
+          <select id="caption-style">
+            <option value="white">Classic white</option>
+            <option value="yellow">Yellow</option>
+            <option value="large">Large white</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
         <div class="cut-range">
           <input type="range" id="cut-start" step="0.001" min="0" aria-label="Trim start" />
           <input type="range" id="cut-end" step="0.001" min="0" aria-label="Trim end" />

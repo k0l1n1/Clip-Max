@@ -70,6 +70,7 @@ from clip_watcher import (
     resolve_stream_target,
     trim_clip_file,
 )
+from highlights import face_filter, loudest_window
 
 
 def _shutdown_cleanup():
@@ -970,7 +971,10 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
         if ai_title:
             try:
                 title_file = srt_file.with_suffix(".title")
-                title_file.write_text(ai_title, encoding="utf-8")
+                with title_file.open("x", encoding="utf-8") as output:
+                    output.write(ai_title)
+            except FileExistsError:
+                return title_file.read_text(encoding="utf-8").strip().upper()
             except Exception:
                 pass
             return ai_title
@@ -1076,6 +1080,8 @@ class CreatorSession:
         self.handle = info.get("handle", name)
         self.stream_url = ""
         self.youtube_video_id = None
+        self.retry_at = 0.0
+        self.retry_count = 0
         self.is_running = False
         self.is_monitoring_chat = False
         self.recorder = None
@@ -1226,6 +1232,9 @@ class CreatorSession:
             if self.is_running and self.recorder and self.recorder.is_alive():
                 return True, f"Recording already running for {self.name}"
 
+            self.retry_at = 0.0
+            self.retry_count = 0
+            self.youtube_video_id = None
             self.min_messages = min_messages
             self.quality = quality
             self.whisper_model = whisper_model
@@ -1270,6 +1279,10 @@ class CreatorSession:
 
     def stop(self) -> tuple[bool, str]:
         with self._state_lock:
+            if self.retry_at:
+                self.retry_at = 0.0
+                self.is_running = False
+                return True, f"Cancelled reconnect for {self.name}."
             if not self.is_running:
                 return False, f"Stream recording is not currently running for {self.name}."
 
@@ -1468,6 +1481,12 @@ class CreatorSession:
     def tick(self, now: float):
         should_resolve_yt = False
         with self._state_lock:
+            if self.retry_at:
+                if now >= self.retry_at:
+                    attempt = self.retry_count
+                    self.start(self.min_messages, self.quality, self.whisper_model, self.layout)
+                    self.retry_count = attempt
+                return
             if self.is_running and self.recorder and not self.recorder.is_alive() and not self._recorder_exit_logged:
                 self.is_running = False
                 self.stop_chat()
@@ -1476,7 +1495,19 @@ class CreatorSession:
                 self.manager.add_log(f"[Streamlink] Recording ended for {self.name}: {reason}")
                 if self.clip_processor:
                     self.clip_processor.stop()
+                captured = isinstance(self.recorder.first_bytes_time, (float, int))
                 self._finalize_session_async(self.recorder, self.clip_processor)
+                self.clip_processor = None
+                self.custom_rec_active = False
+                if captured:
+                    self.retry_count = 0
+                if (captured or self.retry_count) and self.retry_count < 3:
+                    delay = (5, 15, 45)[self.retry_count]
+                    self.retry_count += 1
+                    self.retry_at = now + delay
+                    self.is_running = True
+                    self.manager.add_log(f"{self.name} disconnected. Retrying in {delay}s.")
+                return
 
             if (
                 self.is_running
@@ -2060,6 +2091,7 @@ class WatcherManager:
                 "is_active": is_active,
                 "is_live": is_live,
                 "is_recording": c_is_recording,
+                "reconnecting": bool(s and s.retry_at),
                 "is_custom_recording": c_is_custom_recording,
                 "custom_rec_elapsed": c_custom_rec_elapsed,
             })
@@ -2673,6 +2705,8 @@ async def api_upload_video(
     creator: str = Form("uploads"),
     whisper_model: WhisperModel = Form("tiny"),
     layout: Layout = Form("blur"),
+    highlight: bool = Form(False),
+    face_crop: bool = Form(False),
     user: dict = Depends(get_current_user),
 ):
     _check_rate_limit(f"upload:{user['id']}", max_calls=6, window_sec=60)
@@ -2743,9 +2777,19 @@ async def api_upload_video(
                 if progress_cb:
                     progress_cb(30, f"Encoding 9:16 ({layout}) video...")
                 manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
+                seek = []
                 filter_complex = build_vertical_filter_complex(layout)
+                if highlight or face_crop:
+                    duration = probe_media_duration(temp_input)
+                    if not duration or duration > 7200:
+                        raise ValueError("Upload analysis needs a readable video up to two hours.")
+                    start = loudest_window(temp_input, duration) if highlight else 0
+                    if highlight:
+                        seek = ["-ss", str(start), "-t", "30"]
+                    if face_crop:
+                        filter_complex = face_filter(temp_input, start, min(30, duration) if highlight else duration)
                 cmd = [
-                    "ffmpeg", "-y", "-i", str(temp_input),
+                    "ffmpeg", "-y", *seek, "-i", str(temp_input),
                     "-filter_complex", filter_complex,
                     "-map", "[v]", "-map", "0:a?",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
@@ -2882,6 +2926,7 @@ class BurnClipRequest(BaseModel):
     clip_url: str
     include_headline: bool = True
     include_subtitles: bool = True
+    caption_style: Literal["white", "yellow", "large"] = "white"
 
 
 @app.post("/api/clips/burn")
@@ -2898,7 +2943,7 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     out_name = f"{mp4_path.stem}_captioned_{secrets.token_hex(3)}.mp4"
     out_path = exports_dir / out_name
 
-    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline)
+    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline, caption_style=req.caption_style)
     if not ok:
         raise HTTPException(status_code=500, detail=msg)
 

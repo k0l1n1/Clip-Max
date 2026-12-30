@@ -217,3 +217,6 @@ button:disabled { opacity:.48; cursor:not-allowed; }
 .editor-preview:fullscreen { width:100vw; height:100vh; max-height:none; max-width:none; border:0; }
 .editor-preview { cursor:pointer; }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; } }
+.caption-choice { display:flex; justify-content:space-between; align-items:center; color:#ddd9ed; font-size:12px; }
+.caption-choice select { padding:6px; background:#272535; color:white; border-radius:6px; }
+.upload-mode { display:flex; align-items:center; gap:6px; margin-top:7px; color:#d9d5ea; font-size:12px; }
