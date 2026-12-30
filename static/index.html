@@ -183,6 +183,7 @@
                   class="px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer outline-none appearance-none pr-6">
                   <option value="">No creator selected</option>
                 </select>
+                <svg class="w-3.5 h-3.5 text-neutral-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
               </div>
 
               <!-- Options Button (Quality, Threshold, Whisper) -->
@@ -204,9 +205,9 @@
           </div>
 
           <!-- Options Drawer -->
-          <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div id="options-drawer" class="hidden pt-3 border-t border-white/[0.08] grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
-              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Stream Quality</span>
+              <label for="home-opt-quality" class="block text-neutral-400 font-medium mb-1 text-[11px]">Stream Quality</label>
               <select id="home-opt-quality" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
                 <option value="720p60,720p,best">720p60 (Default)</option>
                 <option value="480p30,480p,best">480p (Fast)</option>
@@ -215,11 +216,11 @@
               </select>
             </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
-              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Min Chat Count</span>
+              <label for="home-opt-min" class="block text-neutral-400 font-medium mb-1 text-[11px]">Min Chat Count</label>
               <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs" />
             </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
-              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">Whisper Subtitles</span>
+              <label for="home-opt-model" class="block text-neutral-400 font-medium mb-1 text-[11px]">Whisper Subtitles</label>
               <select id="home-opt-model" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
                 <option value="tiny">Tiny (Fastest)</option>
                 <option value="base">Base (Balanced)</option>
@@ -227,7 +228,7 @@
               </select>
             </div>
             <div class="bg-black/40 p-2.5 rounded-lg border border-white/10">
-              <span class="block text-neutral-400 font-medium mb-1 text-[11px]">9:16 Clip Layout</span>
+              <label for="home-opt-layout" class="block text-neutral-400 font-medium mb-1 text-[11px]">9:16 Clip Layout</label>
               <select id="home-opt-layout" class="w-full bg-[#18181e] border border-white/10 rounded p-1 font-mono text-white text-xs">
                 <option value="blur">Blurred 9:16 (Default)</option>
                 <option value="split">Split-Screen (Facecam + Game)</option>
@@ -306,7 +307,7 @@
       <div class="px-6 py-3 bg-[#09090b] border-b border-white/[0.08] flex items-center justify-between shrink-0 shadow-lg z-10 flex-wrap gap-3">
         <div class="flex items-center gap-3">
           <div class="relative">
-            <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png"
+            <img id="streamer-avatar-header" src="/static/avatars/default.svg" alt="Creator avatar" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
               class="w-9 h-9 rounded-full object-cover border border-white/40 shadow-sm" />
             <div class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-black"></div>
           </div>
@@ -430,7 +431,6 @@
           </div>
 
         </div>
-        </div>
 
         <!-- Right Column: 9:16 Vertical Video Player (4 cols) -->
         <div class="xl:col-span-4 flex flex-col gap-4">
@@ -442,7 +442,7 @@
             </div>
 
             <!-- Vertical Video Container -->
-            <div class="relative w-full aspect-[9/16] max-h-[380px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-xl">
+            <div style="width:auto;max-width:100%" class="portrait-stage relative aspect-[9/16] h-[380px] max-h-[380px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center group shadow-xl">
               <video id="clip-player" playsinline class="w-full h-full object-contain hidden"></video>
 
               <div id="player-placeholder" class="text-center p-6 text-neutral-500 flex flex-col items-center gap-1.5">
@@ -471,7 +471,7 @@
               <!-- Seekbar & Time Display -->
               <div class="flex items-center gap-2 text-[10px] font-mono text-neutral-400 px-1">
                 <span id="time-current">0:00</span>
-                <input type="range" id="seek-bar" min="0" max="100" value="0" step="0.1" oninput="onSeekChange(this.value)"
+                <input aria-label="Clip playback progress" type="range" id="seek-bar" min="0" max="100" value="0" step="0.1" oninput="onSeekChange(this.value)"
                   class="flex-1 accent-white h-1.5 bg-[#252528] rounded-lg cursor-pointer" />
                 <span id="time-duration">0:00</span>
               </div>
@@ -539,7 +539,6 @@
           </div>
 
         </div>
-        </div>
 
       </div>
 
@@ -603,17 +602,17 @@
 
 
   <!-- MODAL: 9:16 Video Review Player (Subtitles + Replay + Loop + Controls) -->
-  <div id="modal-review-player" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+  <div id="modal-review-player" role="dialog" aria-modal="true" aria-labelledby="modal-review-title" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
     <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-4 max-w-md w-full shadow-2xl flex flex-col gap-3 relative">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between border-b border-neutral-800 pb-2">
         <h3 id="modal-review-title" class="font-bold text-xs text-white uppercase tracking-wider truncate max-w-xs">Clip Review</h3>
-        <button onclick="closeReviewModal()" class="text-neutral-400 hover:text-white text-xl p-1 cursor-pointer leading-none">&times;</button>
+        <button aria-label="Close review player" onclick="closeReviewModal()" class="text-neutral-400 hover:text-white text-xl p-1 cursor-pointer leading-none">&times;</button>
       </div>
 
       <!-- 9:16 Vertical Video Container -->
-      <div class="relative w-full aspect-[9/16] max-h-[420px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center shadow-2xl">
+      <div style="width:auto;max-width:100%;height:min(420px,52dvh)" class="portrait-stage relative aspect-[9/16] max-h-[420px] bg-black rounded-xl border border-neutral-800 overflow-hidden mx-auto flex items-center justify-center shadow-2xl">
         <video id="modal-video-player" playsinline class="w-full h-full object-contain"></video>
 
         <!-- Top Floating Headline Banner -->
@@ -636,26 +635,26 @@
       <div class="flex flex-col gap-1.5 pt-0.5">
         <div class="flex items-center gap-2 text-[10px] font-mono text-neutral-400 px-1">
           <span id="modal-time-cur">0:00</span>
-          <input type="range" id="modal-seek" min="0" max="100" value="0" step="0.1" oninput="onModalSeek(this.value)"
+          <input aria-label="Clip playback progress" type="range" id="modal-seek" min="0" max="100" value="0" step="0.1" oninput="onModalSeek(this.value)"
             class="flex-1 accent-white h-1.5 bg-[#252528] rounded-lg cursor-pointer" />
           <span id="modal-time-dur">0:00</span>
         </div>
 
         <div class="flex items-center justify-between px-3 pt-0.5">
-          <button onclick="modalSeekRel(-10)" title="Rewind 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
+          <button aria-label="Rewind 10 seconds" onclick="modalSeekRel(-10)" title="Rewind 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
             -10s
           </button>
 
-          <button onclick="toggleModalPlay()" id="btn-modal-play"
+          <button aria-label="Play or pause clip" onclick="toggleModalPlay()" id="btn-modal-play" title="Play/Pause"
             class="w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black active:scale-95 transition-transform flex items-center justify-center shadow cursor-pointer">
             <span id="modal-play-icon" class="text-xs font-bold ml-0.5">▶</span>
           </button>
 
-          <button onclick="modalSeekRel(10)" title="Forward 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
+          <button aria-label="Forward 10 seconds" onclick="modalSeekRel(10)" title="Forward 10s" class="text-neutral-400 hover:text-white text-xs font-mono font-bold transition p-1 cursor-pointer">
             +10s
           </button>
 
-          <button onclick="toggleModalLoop()" id="btn-modal-loop" title="Toggle Loop" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
+          <button aria-label="Toggle loop playback" aria-pressed="false" onclick="toggleModalLoop()" id="btn-modal-loop" title="Toggle Loop" class="text-neutral-400 hover:text-white transition p-1 cursor-pointer">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
           </button>
         </div>
@@ -667,13 +666,13 @@
           <span class="font-semibold text-neutral-300">Trim Clip (seconds)</span>
           <span id="trim-feedback" class="font-mono text-[10px] text-emerald-400 hidden"></span>
         </div>
-        <div class="flex items-center gap-1.5 text-xs">
-          <input id="trim-start-sec" type="number" min="0" step="0.5" value="0"
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <input aria-label="Trim start seconds" id="trim-start-sec" type="number" min="0" step="0.5" value="0"
             class="w-16 bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs text-white font-mono" />
           <button type="button" onclick="setTrimPoint('start')" class="px-2 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[10px] text-neutral-300 cursor-pointer">
             Set Start
           </button>
-          <input id="trim-end-sec" type="number" min="0.5" step="0.5" value="30"
+          <input aria-label="Trim end seconds" id="trim-end-sec" type="number" min="0.5" step="0.5" value="30"
             class="w-16 bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs text-white font-mono" />
           <button type="button" onclick="setTrimPoint('end')" class="px-2 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[10px] text-neutral-300 cursor-pointer">
             Set End
@@ -685,17 +684,17 @@
       </div>
 
       <!-- Action buttons -->
-      <div class="flex items-center gap-2 pt-1 border-t border-neutral-800">
-        <a id="btn-modal-dl-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
+      <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-neutral-800">
+        <a id="btn-modal-dl-video" href="#" download class="flex-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 px-2 rounded-lg text-center font-medium transition">
           Download MP4
         </a>
-        <button id="btn-modal-burn-export" onclick="exportCaptionedModalClip()" class="flex-1 bg-white hover:bg-neutral-200 text-black text-xs py-1.5 rounded-lg text-center font-bold transition cursor-pointer">
+        <button id="btn-modal-burn-export" onclick="exportCaptionedModalClip()" class="flex-1 bg-white hover:bg-neutral-200 text-black text-xs py-1.5 px-2 rounded-lg text-center font-bold transition cursor-pointer">
           Burn Captions MP4
         </button>
         <a id="btn-modal-dl-srt" href="#" download class="px-3 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs py-1.5 rounded-lg text-center font-medium transition">
           SRT
         </a>
-        <button onclick="deleteModalClip()" title="Delete this video" class="p-2 bg-neutral-800 hover:bg-red-600/80 border border-neutral-700 text-white text-xs rounded-lg transition cursor-pointer">
+        <button aria-label="Delete this clip" onclick="deleteModalClip()" title="Delete this video" class="p-2 bg-neutral-800 hover:bg-red-600/80 border border-neutral-700 text-white text-xs rounded-lg transition cursor-pointer">
           <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
         </button>
       </div>
@@ -704,22 +703,22 @@
   </div>
 
   <!-- MODAL: + New Creator -->
-  <div id="modal-new-creator" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="modal-new-creator" role="dialog" aria-modal="true" aria-labelledby="modal-new-creator-title" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#121214] border border-neutral-800 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-3.5">
       <div class="flex items-center justify-between border-b border-neutral-800 pb-2.5">
-        <h3 class="font-bold text-sm text-white">Add New Creator</h3>
-        <button onclick="closeNewCreatorModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer">&times;</button>
+        <h3 id="modal-new-creator-title" class="font-bold text-sm text-white">Add New Creator</h3>
+        <button aria-label="Close Add Creator dialog" onclick="closeNewCreatorModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer">&times;</button>
       </div>
 
       <div class="space-y-3">
         <div>
-          <label class="block text-xs font-medium text-neutral-300 mb-1">Creator Name</label>
+          <label for="modal-input-name" class="block text-xs font-medium text-neutral-300 mb-1">Creator Name</label>
           <input id="modal-input-name" type="text" placeholder="e.g. Tarik, Pokimane, Shroud"
             class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-neutral-300 mb-1">Platform</label>
+          <label for="modal-select-platform" class="block text-xs font-medium text-neutral-300 mb-1">Platform</label>
           <select id="modal-select-platform" class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-neutral-300 focus:outline-none focus:border-white">
             <option value="twitch">Twitch</option>
             <option value="youtube">YouTube</option>
@@ -728,7 +727,7 @@
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-neutral-300 mb-1">Channel Handle or URL</label>
+          <label for="modal-input-handle" class="block text-xs font-medium text-neutral-300 mb-1">Channel Handle or URL</label>
           <input id="modal-input-handle" type="text" placeholder="e.g. tarik or https://kick.com/tarik"
             class="w-full bg-black border border-neutral-700 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white" />
         </div>
@@ -742,7 +741,7 @@
   </div>
 
   <!-- MODAL: Universal AI Engine (Single Place for All API Links & Keys) -->
-  <div id="modal-gemini-key" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+  <div id="modal-gemini-key" role="dialog" aria-modal="true" aria-labelledby="modal-gemini-title" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
     <div class="bg-[#0f1015] border border-white/15 rounded-3xl p-6 w-full max-w-lg shadow-2xl space-y-4">
       
       <!-- Modal Header -->
@@ -752,19 +751,19 @@
             <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
           </div>
           <div>
-            <h3 class="font-extrabold text-sm text-white flex items-center gap-2">
+            <h3 id="modal-gemini-title" class="font-extrabold text-sm text-white flex items-center gap-2">
               <span>Universal AI Titling Engine</span>
               <span id="header-engine-chip" class="text-[9px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold uppercase">Ready</span>
             </h3>
             <p class="text-[11px] text-neutral-400">One single place to paste any API link, key, or local endpoint</p>
           </div>
         </div>
-        <button onclick="closeGeminiModal()" class="text-neutral-400 hover:text-white text-xl cursor-pointer leading-none">&times;</button>
+        <button aria-label="Close AI settings dialog" onclick="closeGeminiModal()" class="text-neutral-400 hover:text-white text-xl cursor-pointer leading-none">&times;</button>
       </div>
 
       <!-- SINGLE UNIVERSAL INPUT -->
       <div class="space-y-2">
-        <label class="block font-semibold text-xs text-neutral-300 flex items-center justify-between">
+        <label for="modal-input-universal-link" class="block font-semibold text-xs text-neutral-300 flex items-center justify-between">
           <span>API Link, Key, or Local Host URL</span>
           <span id="universal-active-pill" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-neutral-400">
             Auto-Detects All Types
@@ -783,7 +782,7 @@
             <button type="button" onclick="pasteFromClipboard()" class="text-[10px] font-bold text-neutral-300 hover:text-white px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 cursor-pointer transition border border-white/10">
               PASTE
             </button>
-            <button type="button" onclick="clearUniversalInput()" class="text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear input">
+            <button aria-label="Clear API link input" type="button" onclick="clearUniversalInput()" class="text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear input">
               &times;
             </button>
           </div>
@@ -841,16 +840,18 @@
       <!-- DYNAMIC MODEL SELECTION -->
       <div id="universal-model-container" class="space-y-1.5">
         <div class="flex items-center justify-between text-xs">
-          <label class="font-medium text-neutral-300">Target Model</label>
+          <label for="universal-select-model" class="font-medium text-neutral-300">Target Model</label>
           <span id="model-count-label" class="text-[10px] font-mono text-neutral-400">Auto-Detected</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <select id="universal-select-model" onchange="onModelSelectChange(this.value)"
-            class="w-full bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-indigo-400 cursor-pointer font-mono">
+            style="min-width:180px"
+            class="flex-1 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-indigo-400 cursor-pointer font-mono">
             <option value="gemma2:9b">gemma2:9b (Installed Local)</option>
           </select>
-          <input id="universal-custom-model" type="text" placeholder="Or custom model name..."
-            class="hidden w-1/2 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono" />
+          <input aria-label="Custom model name" id="universal-custom-model" type="text" placeholder="Optional custom model override..."
+            style="min-width:160px"
+            class="flex-1 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder-neutral-500 font-mono" />
         </div>
       </div>
 
@@ -858,7 +859,7 @@
       <div id="universal-feedback" class="hidden p-3 rounded-xl text-xs font-mono"></div>
 
       <!-- ACTION FOOTER -->
-      <div class="flex items-center justify-between pt-3 border-t border-white/10">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
         <button type="button" onclick="resetToBuiltin()" class="text-xs text-neutral-400 hover:text-rose-400 font-medium transition cursor-pointer">
           Reset to Built-in Offline
         </button>
@@ -868,7 +869,7 @@
           </button>
           <button type="button" onclick="saveUniversalAI()" id="btn-universal-save"
             class="bg-white hover:bg-neutral-200 text-black font-bold px-5 py-2 rounded-xl text-xs transition cursor-pointer shadow-lg hover:shadow-white/20">
-            Save & Connect
+            Save &amp; Connect
           </button>
         </div>
       </div>
@@ -878,14 +879,14 @@
 
 
   <!-- TRASH & RECOVERY MODAL -->
-  <div id="modal-trash" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="modal-trash" role="dialog" aria-modal="true" aria-labelledby="modal-trash-title" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#101014] border border-white/15 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
         <div>
-          <h3 class="font-bold text-sm text-white">Trash &amp; Clip Recovery</h3>
+          <h3 id="modal-trash-title" class="font-bold text-sm text-white">Trash &amp; Clip Recovery</h3>
           <p class="text-[11px] text-neutral-400">Restore deleted clips or remove them permanently</p>
         </div>
-        <button onclick="closeTrashModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
+        <button aria-label="Close Trash dialog" onclick="closeTrashModal()" class="text-neutral-400 hover:text-white text-lg cursor-pointer leading-none">&times;</button>
       </div>
       <div id="trash-items-list" class="max-h-72 overflow-y-auto space-y-2 custom-scroll"></div>
       <div id="trash-storage-note" class="text-[11px] font-mono text-neutral-500">
