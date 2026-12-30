@@ -469,7 +469,7 @@ _WHISPER_LOCK = threading.Lock()
 def build_vertical_filter_complex(layout: str = "blur") -> str:
     """
     Returns the FFmpeg filter_complex string for 1080x1920 9:16 vertical output.
-    - 'blur': Full uncropped center video with blurred top/bottom background.
+    - 'blur': Full uncropped center video with blurred 9:16 background (clamped to <=1080x1920).
     - 'split': Facecam (top-left corner crop -> 1080x640) stacked above center gameplay (1080x1280).
     """
     mode = (layout or "blur").strip().lower()
@@ -477,18 +477,19 @@ def build_vertical_filter_complex(layout: str = "blur") -> str:
         return (
             "[0:v]crop=iw*0.28:ih*0.28:0:0,"
             "scale=1080:640:force_original_aspect_ratio=increase,"
-            "crop=1080:640[cam];"
+            "crop=1080:640,setsar=1[cam];"
             "[0:v]scale=1080:1280:force_original_aspect_ratio=increase,"
-            "crop=1080:1280[game];"
-            "[cam][game]vstack=inputs=2[v]"
+            "crop=1080:1280,setsar=1[game];"
+            "[cam][game]vstack=inputs=2,format=yuv420p[v]"
         )
     return (
         "[0:v]scale=270:480:force_original_aspect_ratio=increase,"
         "crop=270:480,"
         "boxblur=8:2,"
-        "scale=1080:1920[bg];"
-        "[0:v]scale=1080:-2[fg];"
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
+        "scale=1080:1920,setsar=1[bg];"
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "scale='trunc(iw/2)*2':'trunc(ih/2)*2',setsar=1[fg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]"
     )
 
 
@@ -579,6 +580,7 @@ class ClipProcessor:
         duration = task["duration"]
         stem = f"{self.rec_path.stem}_clip_{clip_id}_{int(task['spike_stream_time'])}s"
         out_clip_path = self.clips_dir / f"{stem}.mp4"
+        staging_clip_path = self.clips_dir / f"{stem}.mp4.tmp"
         out_srt_path = self.clips_dir / f"{stem}.srt"
 
         if not self.rec_path.exists() or self.rec_path.stat().st_size == 0:
@@ -599,18 +601,25 @@ class ClipProcessor:
             "-map", "[v]",
             "-map", "0:a?",
             "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
             "-preset", "fast",
             "-crf", "22",
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
-            str(out_clip_path),
+            "-f", "mp4",
+            str(staging_clip_path),
         ]
 
-        result = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode != 0:
-            self.log(f"[FFmpeg Error] Clip #{clip_id} failed: {result.stderr[-400:]}")
-            return
+        try:
+            result = subprocess.run(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if result.returncode != 0 or not staging_clip_path.exists():
+                self.log(f"[FFmpeg Error] Clip #{clip_id} failed: {result.stderr[-400:]}")
+                return
+            staging_clip_path.replace(out_clip_path)
+        finally:
+            if staging_clip_path.exists():
+                staging_clip_path.unlink(missing_ok=True)
 
         self.log(f"[FFmpeg] 9:16 Clip #{clip_id} generated: {out_clip_path.name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
 
@@ -628,7 +637,8 @@ class ClipProcessor:
                     self._whisper_model = whisper.load_model(self.whisper_model_name)
                 transcription = self._whisper_model.transcribe(str(clip_path))
                 writer = get_writer("srt", str(srt_path.parent))
-                writer(transcription, clip_path.stem)
+                # Pass full clip filename so creators with '.' keep the full stem before .srt
+                writer(transcription, str(clip_path))
             self.log(f"[Whisper] Subtitles written successfully: {srt_path.name}")
         except Exception as e:
             self.log(f"[Whisper Error] Transcription failed: {e}")
@@ -638,13 +648,16 @@ class ClipProcessor:
         self._stop_event.set()
 
 
-def _escape_drawtext(text: str) -> str:
+def _escape_filter_value(text: str) -> str:
     return (
         (text or "")
         .replace("\\", "\\\\")
         .replace(":", "\\:")
         .replace("'", "\\'")
-        .replace("%", "\\%")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
     )
 
 
@@ -662,56 +675,73 @@ def burn_clip_overlays(
         return False, "Source clip file not found."
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    staging_path = output_path.with_suffix(".mp4.tmp")
 
     font_opt = ""
     fonts_dir_opt = ""
     for candidate in (
         Path("C:/Windows/Fonts/arialbd.ttf"),
         Path("C:/Windows/Fonts/arial.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        Path("/System/Library/Fonts/Helvetica.ttc"),
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ):
         if candidate.exists():
-            escaped_font = str(candidate).replace("\\", "/").replace(":", "\\:")
-            escaped_dir = str(candidate.parent).replace("\\", "/").replace(":", "\\:")
+            escaped_font = str(candidate).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+            escaped_dir = str(candidate.parent).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
             font_opt = f"fontfile='{escaped_font}':"
             fonts_dir_opt = f":fontsdir='{escaped_dir}'"
             break
 
-    vf_parts = []
-    clean_headline = (headline or "").strip()[:70]
-    if clean_headline:
-        safe_text = _escape_drawtext(clean_headline)
-        vf_parts.append(
-            f"drawtext={font_opt}text='{safe_text}':fontcolor=black:fontsize=36:"
-            f"box=1:boxcolor=white@0.95:boxborderw=18:x=(w-text_w)/2:y=h*0.10"
-        )
-
     use_srt = bool(srt_path and srt_path.exists() and srt_path.stat().st_size > 0)
-    run_cwd = str(srt_path.parent) if use_srt else str(mp4_path.parent)
-    if use_srt:
-        vf_parts.append(
-            f"subtitles={srt_path.name}{fonts_dir_opt}:force_style='"
-            "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
-            "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
-        )
+    run_cwd = str(srt_path.parent.resolve()) if use_srt else str(mp4_path.parent.resolve())
+    headline_file = None
+    vf_parts = []
+    try:
+        clean_headline = " ".join((headline or "").split())[:64]
+        if clean_headline:
+            headline_file = Path(run_cwd) / f".headline_{output_path.stem}.txt"
+            headline_file.write_text(clean_headline, encoding="utf-8")
+            font_sz = 34 if len(clean_headline) <= 32 else 26
+            escaped_hf = _escape_filter_value(headline_file.name)
+            vf_parts.append(
+                f"drawtext={font_opt}textfile='{escaped_hf}':expansion=none:fontcolor=black:fontsize={font_sz}:"
+                f"box=1:boxcolor=white@0.95:boxborderw=18:x=(w-text_w)/2:y=h*0.10"
+            )
 
-    if not vf_parts:
-        shutil.copy2(str(mp4_path), str(output_path))
-        return True, "Exported clip."
+        if use_srt:
+            escaped_srt = _escape_filter_value(srt_path.name)
+            vf_parts.append(
+                f"subtitles=filename='{escaped_srt}'{fonts_dir_opt}:force_style='"
+                "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
+                "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
+            )
 
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", str(mp4_path.resolve()),
-        "-vf", ",".join(vf_parts),
-        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-        "-c:a", "copy",
-        "-movflags", "+faststart",
-        str(output_path.resolve()),
-    ]
-    res = subprocess.run(cmd, cwd=run_cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if res.returncode != 0 or not output_path.exists():
-        return False, f"FFmpeg burn error: {res.stderr[-300:]}"
-    return True, "Exported clip with burned-in captions & headline."
+        if not vf_parts:
+            shutil.copy2(str(mp4_path), str(staging_path))
+            staging_path.replace(output_path)
+            return True, "Exported clip."
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(mp4_path.resolve()),
+            "-vf", ",".join(vf_parts),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            str(staging_path.resolve()),
+        ]
+        res = subprocess.run(cmd, cwd=run_cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0 or not staging_path.exists():
+            return False, f"FFmpeg burn error: {res.stderr[-300:]}"
+        staging_path.replace(output_path)
+        return True, "Exported clip with burned-in captions & headline."
+    finally:
+        if staging_path.exists():
+            staging_path.unlink(missing_ok=True)
+        if headline_file and headline_file.exists():
+            headline_file.unlink(missing_ok=True)
 
 
 def _srt_ts_to_seconds(ts: str) -> float | None:
@@ -738,11 +768,14 @@ def _seconds_to_srt_ts(sec: float) -> str:
 def _shift_srt(src_srt: Path, dest_srt: Path, start_sec: float, end_sec: float):
     if not src_srt.exists():
         return
-    blocks = src_srt.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").strip().split("\n\n")
+    raw_text = src_srt.read_text(encoding="utf-8", errors="ignore").strip()
+    if not raw_text:
+        return
+    blocks = re.split(r"\r?\n\s*\r?\n", raw_text)
     out_blocks = []
     idx = 1
     for block in blocks:
-        lines = block.split("\n")
+        lines = [line.rstrip("\r") for line in block.split("\n")]
         if len(lines) < 2:
             continue
         tline = next((l for l in lines if "-->" in l), None)
@@ -784,19 +817,26 @@ def trim_clip_file(
         return False, "End time must be at least 0.5 seconds after start time."
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    staging_path = output_path.with_suffix(".mp4.tmp")
     cmd = [
         "ffmpeg", "-y",
         "-ss", f"{start_sec:.2f}",
         "-to", f"{end_sec:.2f}",
         "-i", str(mp4_path.resolve()),
-        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",
-        str(output_path.resolve()),
+        "-f", "mp4",
+        str(staging_path.resolve()),
     ]
-    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if res.returncode != 0 or not output_path.exists():
-        return False, f"FFmpeg trim error: {res.stderr[-300:]}"
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0 or not staging_path.exists():
+            return False, f"FFmpeg trim error: {res.stderr[-300:]}"
+        staging_path.replace(output_path)
+    finally:
+        if staging_path.exists():
+            staging_path.unlink(missing_ok=True)
 
     if srt_path and srt_path.exists() and out_srt_path:
         try:
