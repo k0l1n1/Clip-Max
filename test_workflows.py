@@ -164,3 +164,16 @@ def test_parallel_recordings_report_independent_timers(studio):
     assert studio.control("stop", "alpha")[0]
     assert studio.sessions["beta"].is_running
     recorders[1].stop.assert_not_called()
+
+
+def test_recorder_clock_excludes_connection_time(tmp_path, monkeypatch):
+    from clip_watcher import StreamRecorder
+
+    recorder = StreamRecorder(resolve_stream_target("example"), rec_dir=tmp_path)
+    recorder.start_time = 100
+    monkeypatch.setattr(server.time, "time", lambda: 110)
+    assert recorder.get_elapsed_stream_time() == 0
+    recorder.rec_path.write_bytes(b"first packet")
+    assert recorder.get_elapsed_stream_time() == 0
+    monkeypatch.setattr(server.time, "time", lambda: 113)
+    assert recorder.get_elapsed_stream_time() == 3

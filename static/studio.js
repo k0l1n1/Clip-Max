@@ -420,12 +420,12 @@
       const isCurRecording = Boolean(curCreatorObj?.is_recording);
       const elapsed = curCreatorObj?.elapsed_seconds || 0;
       for (const id of ['btn-custom-rec-start', 'btn-manual-clip-streamer']) {
-        document.getElementById(id).disabled = !isCurRecording;
+        document.getElementById(id).disabled = !isCurRecording || curCreatorObj.buffering;
       }
       if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
-      if (curCreatorObj?.reconnecting) {
-        streamerPill.textContent = 'Reconnecting…';
+      if (curCreatorObj?.reconnecting || curCreatorObj?.buffering) {
+        streamerPill.textContent = curCreatorObj.reconnecting ? 'Reconnecting…' : 'Buffering…';
         btnStart.classList.add('hidden');
         btnStop.classList.remove('hidden');
         timer.textContent = '—';

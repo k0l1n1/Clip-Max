@@ -1039,8 +1039,7 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
     rec_files = sorted(
         [
             f
-            for ext in ("*.mp4", "*.ts")
-            for f in r_root.glob(ext)
+            for f in r_root.glob("*.mp4")
             if f.is_file() and recording_owner(f).lower() == creator_name.lower()
         ],
         key=lambda f: f.stat().st_size,
@@ -2120,6 +2119,7 @@ class WatcherManager:
                 "is_live": is_live,
                 "is_recording": c_is_recording,
                 "elapsed_seconds": int(s.get_elapsed()) if c_is_recording else 0,
+                "buffering": c_is_recording and s.recorder.first_bytes_time is None,
                 "reconnecting": bool(s and s.retry_at),
                 "is_custom_recording": c_is_custom_recording,
                 "custom_rec_elapsed": c_custom_rec_elapsed,
@@ -2163,7 +2163,7 @@ class WatcherManager:
             )
             recording_pair = matched_recs[0] if matched_recs else None
             rec_url = f"/rec/user_{self.user_id}/{recording_pair[1].name}" if (recording_pair and recording_pair[1].suffix.lower() == ".mp4") else ""
-            dur_str = _media_duration(recording_pair[1], recording_pair[0].st_mtime_ns) if recording_pair else "—"
+            dur_str = _media_duration(recording_pair[1], recording_pair[0].st_mtime_ns) if rec_url else "—"
             sess_obj = sessions_snapshot.get(creator_name.lower())
 
             sessions.append({

@@ -498,7 +498,7 @@ class StreamRecorder:
                 pass
         if self.first_bytes_time is not None:
             return max(0.0, time.time() - self.first_bytes_time)
-        return max(0.0, time.time() - self.start_time)
+        return 0.0
 
     def stop(self):
         if self.process and self.is_alive():
