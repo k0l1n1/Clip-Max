@@ -1586,13 +1586,9 @@
     }
 
     // ==========================================================
-    // AI & Local Model Management (Google Gemini & Local Ollama)
-    // ==========================================================
-    // ==========================================================
     // Universal AI Engine Management (Single Place for All Types)
     // ==========================================================
     let currentAIProvider = 'ollama';
-    let currentAIDetection = null;
     let hasSavedAISecret = false;
     let detectDebounceTimer = null;
 
@@ -1704,7 +1700,6 @@
     }
 
     function renderDetectionUI(det, preferredModel = '') {
-      currentAIDetection = det;
       const title = document.getElementById('detect-provider-title');
       const badge = document.getElementById('detect-provider-badge');
       const desc = document.getElementById('detect-provider-desc');

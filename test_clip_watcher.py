@@ -8,10 +8,8 @@ Test suite for clip-watcher components:
 5. End-to-end clip generation on synthetic media.
 """
 
-import os
 import tempfile
 import subprocess
-import sys
 import time
 import unittest
 from pathlib import Path
@@ -22,7 +20,6 @@ from clip_watcher import (
     SpikeDetector,
     TwitchIRCListener,
     YouTubeChatListener,
-    _shift_srt,
     build_vertical_filter_complex,
     burn_clip_overlays,
     resolve_stream_target,

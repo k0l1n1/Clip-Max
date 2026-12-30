@@ -56,7 +56,6 @@ from clip_watcher import (
     _WHISPER_LOCK,
     build_vertical_filter_complex,
     burn_clip_overlays,
-    extract_youtube_video_id,
     resolve_stream_target,
     trim_clip_file,
 )
@@ -108,8 +107,6 @@ RECORDINGS_BASE_DIR = (WORKSPACE_DIR.parent / "Recordings").resolve()
 REC_DIR = RECORDINGS_BASE_DIR / "rec"
 CLIPS_DIR = RECORDINGS_BASE_DIR / "clips"
 STATIC_DIR = WORKSPACE_DIR / "static"
-CREATORS_FILE = WORKSPACE_DIR / "creators.json"
-SETTINGS_FILE = WORKSPACE_DIR / "settings.json"
 DB_PATH = WORKSPACE_DIR / "clipmax.db"
 SESSION_COOKIE_NAME = "clipmax_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
@@ -349,14 +346,6 @@ def load_settings(user_id: int | None = None) -> dict:
                         data[k] = row[k]
         return data
 
-    if SETTINGS_FILE.exists():
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                file_data = json.load(f)
-                if isinstance(file_data, dict):
-                    data.update(file_data)
-        except Exception as e:
-            print(f"[Settings] Read error: {e}")
     return data
 
 
@@ -397,11 +386,6 @@ def save_settings(new_data: dict, user_id: int | None = None) -> dict:
             )
         return current
 
-    try:
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(current, f, indent=2)
-    except Exception as e:
-        print(f"[Settings] Write error: {e}")
     return current
 
 
@@ -989,10 +973,6 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
     return clean or f"{c_name.upper()} HIGHLIGHT"
 
 
-THUMBS_DIR = STATIC_DIR / "thumbs"
-THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-
-
 @lru_cache(maxsize=2048)
 def _media_duration(path: Path, modified_ns: int) -> str:
     """Cache by path and modification time so polling reuses unchanged media."""
@@ -1012,16 +992,14 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
     """
     Extracts an actual 16:9 thumbnail frame from the recording or clip of the stream.
     """
+    if user_id is None:
+        return "/static/avatars/default.svg"
     c_root = clips_dir or CLIPS_DIR
     r_root = rec_dir or REC_DIR
-    if user_id is not None:
-        thumbs_root = c_root / "_thumbs"
-        thumbs_root.mkdir(parents=True, exist_ok=True)
-        out_thumb = thumbs_root / f"{creator_name.lower()}_session.jpg"
-        thumb_url = f"/clips/user_{user_id}/_thumbs/{out_thumb.name}"
-    else:
-        out_thumb = THUMBS_DIR / f"{creator_name.lower()}_session.jpg"
-        thumb_url = f"/static/thumbs/{out_thumb.name}"
+    thumbs_root = c_root / "_thumbs"
+    thumbs_root.mkdir(parents=True, exist_ok=True)
+    out_thumb = thumbs_root / f"{creator_name.lower()}_session.jpg"
+    thumb_url = f"/clips/user_{user_id}/_thumbs/{out_thumb.name}"
 
     if out_thumb.exists() and out_thumb.stat().st_size > 0:
         return thumb_url
@@ -1425,7 +1403,6 @@ class WatcherManager:
         self.lock = threading.RLock()
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
-        self.live_status = {}
         self.last_active_at = time.time()
         self._ai_titled_stems = set()
         self.creators = self._load_creators()
@@ -1473,7 +1450,7 @@ class WatcherManager:
             cache_key = (plat, key)
             if cache_key in _SHARED_LIVE_STATUS:
                 return _SHARED_LIVE_STATUS[cache_key]
-        return self.live_status.get(key, False)
+        return False
 
     def _load_creators(self) -> dict:
         """Loads this user's creators from the SQLite database (seeding defaults on first sign-up)."""
