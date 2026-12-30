@@ -462,7 +462,8 @@
 
       // 4. Log Box
       const logBox = document.getElementById('log-box');
-      if (data.logs && data.logs.length > 0) {
+      if (data.logs && logBox.dataset.signature !== JSON.stringify(data.logs)) {
+        logBox.dataset.signature = JSON.stringify(data.logs);
         const stickToEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
         logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
         if (stickToEnd) logBox.scrollTop = logBox.scrollHeight;
@@ -763,7 +764,7 @@
 
     function parseSRT(srt) {
       const items = [];
-      const blocks = srt.trim().replace(/\r\n/g, '\n').split('\n\n');
+      const blocks = srt.trim().replace(/\r\n/g, '\n').split(/\n\s*\n/);
 
       for (const block of blocks) {
         const lines = block.split('\n');
@@ -784,7 +785,7 @@
     }
 
     function timeToSeconds(tStr) {
-      const m = tStr.match(/(\\d+):(\\d+):(\\d+)[,.](\\d+)/);
+      const m = tStr.match(/(\d+):(\d+):(\d+)[,.](\d+)/);
       if (!m) return null;
       return parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseInt(m[3]) + parseInt(m[4]) / 1000;
     }
@@ -969,7 +970,7 @@
           <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
-                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.recording_url ? '' : session.clips[0].srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0].headline)})">
+                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0]?.url || '')}, ${handlerArgument(session.recording_url ? '' : session.clips[0]?.srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0]?.headline || session.title)})">
                 <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
@@ -977,7 +978,7 @@
                   </span>
                 ` : ''}
                 <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
-                  ${session.recording_url ? session.duration : session.clips[0].duration_str}
+                  ${session.recording_url ? session.duration : session.clips[0]?.duration_str || 'Finalizing'}
                 </span>
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
                   ▶ Review
@@ -993,7 +994,7 @@
                   <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
                 <p class="text-xs text-neutral-400 font-medium truncate mt-1">
-                  ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; Updated ${new Date(session.clips[0].modified * 1000).toLocaleDateString()}
+                  ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; ${session.clips.length ? 'Updated ' + new Date(session.clips[0].modified * 1000).toLocaleDateString() : 'Recording'}
                 </p>
               </div>
             </div>
@@ -1064,6 +1065,7 @@
       const dlVideo = document.getElementById('btn-modal-dl-video');
       const dlSrt = document.getElementById('btn-modal-dl-srt');
 
+      if (!videoUrl) return showToast("Recording is still being finalized.", "warning");
       const recording = videoUrl.startsWith('/rec/');
       modal.classList.toggle('recording-preview', recording);
       modalParsedSubs = [];
@@ -1638,6 +1640,20 @@
     // ==========================================================
     // Trash & Undo Recovery
     // ==========================================================
+    async function loadTrashStorageStats() {
+      const note = document.getElementById('trash-storage-note');
+      if (!note) return;
+      try {
+        const res = await fetch('/api/storage/stats');
+        if (!res.ok) return;
+        const data = await res.json();
+        const st = data.stats;
+        if (st) {
+          note.textContent = `Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
+        }
+      } catch (err) {}
+    }
+
     function openTrashModal() {
       const m = document.getElementById('modal-trash');
       if (m) m.classList.remove('hidden');
@@ -1650,6 +1666,7 @@
     }
 
     async function loadTrashItems() {
+      loadTrashStorageStats();
       const listEl = document.getElementById('trash-items-list');
       if (!listEl) return;
       listEl.innerHTML = `<div class="text-xs text-neutral-500 py-6 text-center">Loading Trash...</div>`;

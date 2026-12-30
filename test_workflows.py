@@ -1,4 +1,5 @@
 """Recording lifecycle tests using isolated folders and fake stream processes."""
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -35,10 +36,14 @@ def test_recording_respects_controls_and_does_not_match_substrings(studio):
 
 
 def test_platform_specific_chat_and_cleanup(studio, monkeypatch):
-    monkeypatch.setattr(server, "youtube_live_id", lambda target: "abcdefghijk")
+    connected = Event()
+    server.YouTubeChatListener.return_value.start.side_effect = connected.set
+    probe = Mock(returncode=0, stdout='{"metadata":{"id":"abcdefghijk"}}')
+    monkeypatch.setattr(server.subprocess, "run", Mock(return_value=probe))
     ok, _, profile = studio.start("youtube.com/@Example/live")
     assert ok and profile["name"] == "Example"
-    server.YouTubeChatListener.assert_called_once_with(video_id="abcdefghijk")
+    assert connected.wait(timeout=3)
+    server.YouTubeChatListener.assert_called_once_with(video_id="abcdefghijk", on_log=studio.add_log)
     session = studio.sessions["example"]
     session.recorder.is_alive.return_value = False
     session.tick(10)
