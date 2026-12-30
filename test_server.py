@@ -186,3 +186,14 @@ def test_scheduled_start_runs_once_and_can_be_cancelled(client, monkeypatch):
     manager.run_due_recording(at + 1)
     start.assert_called_once()
     assert start.call_args.kwargs["target"] == plan["target"]
+
+
+def test_recordings_are_grouped_by_exact_owner(client):
+    mgr = server.get_user_manager(server._get_default_user()["id"])
+    for stem in ("KaiCenat_20261230_120000", "KaiCenat_fan_20261230_120001",
+                 "upload_20261230_124500_abc123def0_input"):
+        (mgr.rec_dir / (stem + ".mp4")).write_bytes(bytes(110000))
+    sessions = client.get("/api/status").json()["sessions"]
+    assert {s["streamer"] for s in sessions} == {"KaiCenat", "KaiCenat_fan"}
+    for session in sessions:
+        assert session["recording_url"].split("/")[-1].startswith(session["streamer"] + "_2026")

@@ -1011,6 +1011,14 @@ def _media_duration(path: Path, modified_ns: int) -> str:
         return "—"
 
 
+def recording_owner(path: Path) -> str:
+    """Only index captures. An upload staging file is never a recording."""
+    if re.match(r"upload_\d{8}_\d{6}_[a-f0-9]{10}_", path.name):
+        return ""
+    match = re.fullmatch(r"(.+)_\d{8}_\d{6}\.(?:mp4|ts)", path.name, re.I)
+    return match.group(1) if match else ""
+
+
 def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_dir: Path | None = None, rec_dir: Path | None = None) -> str:
     """
     Extracts an actual 16:9 thumbnail frame from the recording or clip of the stream.
@@ -1028,13 +1036,12 @@ def get_session_thumbnail(creator_name: str, user_id: int | None = None, clips_d
         return thumb_url
 
     # Match recordings case-insensitively across Twitch/YouTube display names
-    prefix = f"{creator_name.lower()}_"
     rec_files = sorted(
         [
             f
             for ext in ("*.mp4", "*.ts")
             for f in r_root.glob(ext)
-            if f.is_file() and f.name.lower().startswith(prefix)
+            if f.is_file() and recording_owner(f).lower() == creator_name.lower()
         ],
         key=lambda f: f.stat().st_size,
         reverse=True,
@@ -1494,7 +1501,10 @@ class CreatorSession:
                     self.start(self.min_messages, self.quality, self.whisper_model, self.layout)
                     self.retry_count = attempt
                 return
-            if self.is_running and self.recorder and not self.recorder.is_alive() and not self._recorder_exit_logged:
+            if self.is_running and self.recorder and self.recorder.is_alive():
+                # Track first media independently of browser polling, even on scheduled starts.
+                self.recorder.get_elapsed_stream_time()
+            elif self.is_running and self.recorder and not self._recorder_exit_logged:
                 self.is_running = False
                 self.stop_chat()
                 self._recorder_exit_logged = True
@@ -2109,6 +2119,7 @@ class WatcherManager:
                 "is_active": is_active,
                 "is_live": is_live,
                 "is_recording": c_is_recording,
+                "elapsed_seconds": int(s.get_elapsed()) if c_is_recording else 0,
                 "reconnecting": bool(s and s.retry_at),
                 "is_custom_recording": c_is_custom_recording,
                 "custom_rec_elapsed": c_custom_rec_elapsed,
@@ -2126,18 +2137,15 @@ class WatcherManager:
                     except OSError:
                         continue
 
-        rec_creator_names = set()
-        for _, rf in all_rec_files:
-            matched_creator = next((cn for cn in creators_snapshot if rf.name.lower().startswith(f"{cn.lower()}_")), None)
-            if matched_creator:
-                rec_creator_names.add(matched_creator)
-            else:
-                inferred = re.sub(r"_\d{8}_\d{6}\.(?:mp4|ts)$", "", rf.name, flags=re.IGNORECASE)
-                if inferred:
-                    rec_creator_names.add(inferred)
+        canonical = {name.lower(): name for name in creators_snapshot}
+        recordings = collections.defaultdict(list)
+        for stat, path in all_rec_files:
+            owner = recording_owner(path)
+            if owner:
+                recordings[canonical.get(owner.lower(), owner)].append((stat, path))
 
         sessions = []
-        creators_with_media = sorted(list(set(c["streamer"] for c in clips) | rec_creator_names))
+        creators_with_media = sorted(list(set(c["streamer"] for c in clips) | set(recordings)))
         for creator_name in creators_with_media:
             c_clips = [c for c in clips if c["streamer"] == creator_name]
             c_info = creators_snapshot.get(creator_name, {})
@@ -2148,9 +2156,8 @@ class WatcherManager:
             thumb = get_session_thumbnail(creator_name, user_id=self.user_id, clips_dir=self.clips_dir, rec_dir=self.rec_dir)
             is_live = self.is_creator_live(creator_name, c_platform)
 
-            prefix = f"{creator_name.lower()}_"
             matched_recs = sorted(
-                [(rst, rf) for rst, rf in all_rec_files if rf.name.lower().startswith(prefix)],
+                recordings.get(creator_name, []),
                 key=lambda pair: (pair[1].suffix.lower() == ".mp4", pair[0].st_size),
                 reverse=True,
             )
