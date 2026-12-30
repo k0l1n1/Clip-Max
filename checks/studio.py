@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 
 def verify(root, source):
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        browser = playwright.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"))
         page = browser.new_page(viewport={"width": 390, "height": 844})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -38,6 +38,13 @@ def verify(root, source):
         page.wait_for_function("document.querySelector('#stat-clips-today').textContent === '1'")
         page.click("#menu-button")
         page.click("#nav-btn-all")
+        page.click(".star-clip")
+        page.select_option("#library-filter", "star")
+        page.fill("#library-search", "no-such-upload")
+        assert page.locator("#all-sessions-container video").count() == 0
+        page.fill("#library-search", "")
+        page.select_option("#library-filter", "all")
+        assert page.evaluate("timeToSeconds('00:01:02,250')") == 62.25
         page.locator("#all-sessions-container video").first.locator("..").click()
         page.wait_for_function("Number(document.querySelector('#trim-end-sec').value) === 2")
         page.fill("#clip-title-input", "Sam's best: 100%")
@@ -48,6 +55,14 @@ def verify(root, source):
             assert page.locator("#modal-review-player > div").evaluate("n => n.scrollWidth <= n.clientWidth")
             if os.getenv("CLIP_MAX_SCREENSHOTS") and width in (390, 1366):
                 page.screenshot(path=f"{os.environ['CLIP_MAX_SCREENSHOTS']}/editor-{width}.png")
+        page.locator("#cut-end").press("ArrowLeft")
+        assert page.input_value("#trim-end-sec") == "1.999"
+        page.click(".export-settings summary")
+        page.fill("#watermark", "QA 100%")
+        page.select_option("#export-quality", "compact")
+        page.fill("#collection", "Test reel")
+        page.locator("#collection").press("Tab")
+        page.click(".export-settings summary")
         page.fill("#trim-end-sec", "1")
         page.click("#btn-modal-trim-save")
         page.wait_for_function("document.getElementById('modal-video-player').src.includes('_trim_')")

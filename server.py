@@ -337,6 +337,7 @@ def get_current_user(request: Request) -> dict:
 
 
 def get_user_dirs(user_id: int) -> tuple[Path, Path]:
+    user_id = int(user_id)
     user_clips = CLIPS_DIR / f"user_{user_id}"
     user_rec = REC_DIR / f"user_{user_id}"
     user_clips.mkdir(parents=True, exist_ok=True)
@@ -1236,7 +1237,7 @@ class CreatorSession:
                 return True, f"Recording already running for {self.name}"
 
             self.retry_at = 0.0
-            if shutil.disk_usage(self.manager.rec_dir).free < 256 * 1024**2:
+            if shutil.disk_usage(REC_DIR).free < 256 * 1024**2:
                 self.is_running = False
                 return False, "Less than 256 MB free for recordings."
             self.retry_count = 0
@@ -1587,6 +1588,7 @@ class WatcherManager:
         self.lock = threading.RLock()
         self.active_creator = ""
         self.log_messages = collections.deque(maxlen=100)
+        self.scheduled = None
         self.last_active_at = time.time()
         self._ai_titled_stems = set()
         self.creators = self._load_creators()
@@ -1609,10 +1611,22 @@ class WatcherManager:
         )
         self.velocity_thread.start()
 
+    def run_due_recording(self, now):
+        with self.lock:
+            if not self.scheduled or self.scheduled["at"] > now:
+                return
+            plan, self.scheduled = self.scheduled, None
+        try:
+            success, message, _ = self.start(**plan["options"])
+            self.add_log(f"[Schedule] {message}")
+        except Exception:
+            self.add_log("[Schedule] Recording failed to start. Check the channel and disk space.")
+
     def _chat_velocity_loop(self):
         while self.velocity_thread_running:
             time.sleep(1.0)
             now = time.time()
+            self.run_due_recording(now)
             with self.lock:
                 sessions_list = list(self.sessions.values())
             for session in sessions_list:
@@ -1698,16 +1712,16 @@ class WatcherManager:
         with self.lock:
             try:
                 clean_name = _sanitize_creator_name(name)
-            except ValueError as e:
-                return False, str(e)
+            except ValueError:
+                return False, "Invalid creator name."
 
             if clean_name.lower() in self.sessions:
                 return False, "A creator with this name already exists."
             if platform != "upload":
                 try:
                     info = resolve_stream_target(handle, platform)
-                except ValueError as exc:
-                    return False, str(exc)
+                except ValueError:
+                    return False, "Invalid channel handle or stream URL."
                 platform = info["platform"]
                 handle = info["stream_url"]
 
@@ -1866,8 +1880,8 @@ class WatcherManager:
         with self.lock:
             try:
                 clean_name = _sanitize_creator_name(streamer_name)
-            except ValueError as e:
-                return False, str(e)
+            except ValueError:
+                return False, "Invalid creator name."
 
             deleted_count = 0
             creator_folder = (self.clips_dir / clean_name).resolve()
@@ -1951,8 +1965,8 @@ class WatcherManager:
             try:
                 session = self.get_session(target)
                 success, message = session.start(**options)
-            except ValueError as error:
-                return False, str(error), None
+            except ValueError:
+                return False, "Enter a channel handle or a stream URL.", None
             if success:
                 self.active_creator = session.name
             return success, message, dict(session.info, youtube_video_id=session.youtube_video_id)
@@ -2365,7 +2379,7 @@ def get_user_storage_stats(user_id: int) -> dict:
     rec_bytes = _dir_size_bytes(user_rec)
     mb = 1024 * 1024
     return {
-        "free_mb": shutil.disk_usage(user_rec).free // mb,
+        "free_mb": shutil.disk_usage(REC_DIR).free // mb,
         "clips_mb": round(active_clips_bytes / mb, 2),
         "recordings_mb": round(rec_bytes / mb, 2),
         "trash_mb": round(trash_bytes / mb, 2),
@@ -2656,6 +2670,39 @@ class AddCreatorRequest(BaseModel):
     platform: str = "twitch"
 
 
+class ScheduleRequest(StartRequest):
+    at: float = Field(gt=0, allow_inf_nan=False)
+
+
+@app.post("/api/schedule")
+def schedule_recording(req: ScheduleRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
+    now = time.time()
+    if not now < req.at <= now + 30 * 86400:
+        raise HTTPException(400, "Choose a future time within 30 days.")
+    with manager.lock:
+        if manager.scheduled:
+            raise HTTPException(409, "Cancel the existing scheduled start first.")
+        if req.target.strip().lower() not in manager.sessions:
+            try:
+                resolve_stream_target(req.target)
+            except ValueError:
+                raise HTTPException(400, "Enter a channel handle or a stream URL.") from None
+        manager.scheduled = {"at": req.at, "options": req.model_dump(exclude={"at"})}
+    return {"message": "Start scheduled. Keep the studio server running."}
+
+
+@app.post("/api/schedule/cancel")
+def cancel_recording(user: dict = Depends(get_current_user)):
+    manager = get_user_manager(user["id"])
+    with manager.lock:
+        if not manager.scheduled:
+            raise HTTPException(409, "No pending start. Check the recording controls.")
+        manager.scheduled = None
+    return {"message": "Scheduled start cancelled."}
+
+
 @app.post("/api/start")
 def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
     _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
@@ -2740,7 +2787,7 @@ async def api_upload_video(
         if file.size and file.size > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
 
-        if shutil.disk_usage(manager.rec_dir).free < (file.size or 0) + 256 * 1024**2:
+        if shutil.disk_usage(REC_DIR).free < (file.size or 0) + 256 * 1024**2:
             raise HTTPException(status_code=507, detail="Insufficient free disk space for conversion.")
         target_dir = (manager.clips_dir / clean_creator).resolve()
         if manager.clips_dir.resolve() not in target_dir.parents:
@@ -2952,6 +2999,8 @@ def api_update_clip_title(req: UpdateTitleRequest, user: dict = Depends(get_curr
 class BurnClipRequest(BaseModel):
     clip_url: str
     include_headline: bool = True
+    quality: Literal["compact", "standard", "high"] = "standard"
+    watermark: str = Field(default="", max_length=32)
     include_subtitles: bool = True
     caption_style: Literal["white", "yellow", "large"] = "white"
 
@@ -2970,7 +3019,8 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     out_name = f"{mp4_path.stem}_captioned_{secrets.token_hex(3)}.mp4"
     out_path = exports_dir / out_name
 
-    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline, caption_style=req.caption_style)
+    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline, caption_style=req.caption_style,
+                                 watermark=req.watermark, quality=req.quality)
     if not ok:
         raise HTTPException(status_code=500, detail=msg)
 
@@ -3062,7 +3112,11 @@ def api_delete_clip_post(req: dict, user: dict = Depends(get_current_user)):
 @app.get("/api/status")
 def api_status(user: dict = Depends(get_current_user)):
     manager = get_user_manager(user["id"])
-    return manager.get_status()
+    status = manager.get_status()
+    with manager.lock:
+        plan = manager.scheduled
+        status["scheduled"] = {"at": plan["at"], "target": plan["options"]["target"]} if plan else None
+    return status
 
 
 @app.get("/api/jobs")

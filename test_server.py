@@ -164,3 +164,25 @@ def test_low_space_prevents_upload(client, monkeypatch):
     response = client.post("/api/upload-video", files={"file": ("test.mp4", b"123", "video/mp4")})
     assert response.status_code == 507
     assert not list(server.REC_DIR.rglob("upload_*"))
+
+
+def test_scheduled_start_runs_once_and_can_be_cancelled(client, monkeypatch):
+    import time
+
+    manager = server.get_user_manager(server._get_default_user()["id"])
+    start = Mock(return_value=(True, "ok", {}))
+    monkeypatch.setattr(manager, "start", start)
+    at = time.time() + 120
+    plan = {"at": at, "target": "twitch.tv/example"}
+    assert client.post("/api/schedule", json=plan).status_code == 200
+    assert client.post("/api/schedule", json=plan).status_code == 409
+    assert client.post("/api/schedule/cancel").status_code == 200
+    manager.run_due_recording(at)
+    start.assert_not_called()
+    assert client.post("/api/schedule", json=plan).status_code == 200
+    manager.run_due_recording(at - 1)
+    start.assert_not_called()
+    manager.run_due_recording(at)
+    manager.run_due_recording(at + 1)
+    start.assert_called_once()
+    assert start.call_args.kwargs["target"] == plan["target"]

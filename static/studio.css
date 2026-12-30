@@ -220,3 +220,15 @@ button:disabled { opacity:.48; cursor:not-allowed; }
 .caption-choice { display:flex; justify-content:space-between; align-items:center; color:#ddd9ed; font-size:12px; }
 .caption-choice select { padding:6px; background:#272535; color:white; border-radius:6px; }
 .upload-mode { display:flex; align-items:center; gap:6px; margin-top:7px; color:#d9d5ea; font-size:12px; }
+.library-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:16px 0; }
+.library-tools :is(input, select), .export-settings :is(input:not([hidden]), select) { padding:9px 10px; color:#eceaf7; border:1px solid #363341; background:#15141f; border-radius:9px; min-width:0; font-size:13px; }
+.library-tools input { flex:1 1 260px; }
+.library-tools output { font-size:12px; color:#b7afcc; flex-basis:100%; }
+.library-tools select { flex:1 1 115px; max-width:100%; }
+.star-clip { position:absolute; top:6px; left:6px; z-index:30; background:#11101dcc; color:#d4ccdf; width:34px; height:34px; border-radius:50%; }
+.star-clip[aria-pressed=true] { color:#ffe494; background:#403418; }
+.export-settings { font-size:12px; color:#d8d4eb; margin:8px 0; }
+.export-settings summary { cursor:pointer; padding:6px 0; }
+.export-settings label { display:grid; grid-template-columns:1fr minmax(0,1.4fr); align-items:center; gap:6px; margin:5px 0; }
+.schedule-bar { grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:#bdb9ce; font-size:12px; overflow-wrap:anywhere; }
+.schedule-bar input, .schedule-bar button { color-scheme:dark; border:1px solid #454056; border-radius:8px; padding:8px; color:white; background:#252135; max-width:100%; }

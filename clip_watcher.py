@@ -832,6 +832,8 @@ def burn_clip_overlays(
     srt_path: Path | None = None,
     headline: str = "",
     caption_style: str = "white",
+    quality: str = "standard",
+    watermark: str = "",
 ) -> tuple[bool, str]:
     """
     Burns the viral headline banner and/or .srt subtitles directly into a 9:16 MP4 export
@@ -861,6 +863,7 @@ def burn_clip_overlays(
 
     use_srt = bool(srt_path and srt_path.exists() and srt_path.stat().st_size > 0)
     run_cwd = str(srt_path.parent.resolve()) if use_srt else str(mp4_path.parent.resolve())
+    brand_file = None
     headline_file = None
     vf_parts = []
     try:
@@ -885,6 +888,16 @@ def burn_clip_overlays(
                 "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
             )
 
+        if watermark.strip():
+            brand_file = Path(run_cwd) / f"brand_{output_path.stem}.txt"
+            brand_file.write_text(" ".join(watermark.split())[:32], encoding="utf-8")
+            vf_parts.append(
+                f"drawtext={font_opt}textfile='{_escape_filter_value(brand_file.name)}':"
+                "expansion=none:fontcolor=white@0.85:fontsize=h/50:"
+                "shadowcolor=black:shadowx=1:shadowy=1:x=w-text_w-w*0.04:y=h*0.93"
+            )
+        if quality != "standard" and not vf_parts:
+            vf_parts.append("null")
         if not vf_parts:
             shutil.copy2(str(mp4_path), str(staging_path))
             staging_path.replace(output_path)
@@ -894,7 +907,7 @@ def burn_clip_overlays(
             "ffmpeg", "-y",
             "-i", str(mp4_path.resolve()),
             "-vf", ",".join(vf_parts),
-            *encoder_args(),
+            *encoder_args({"compact": 28, "high": 18}.get(quality, 22)),
             "-c:a", "copy",
             "-movflags", "+faststart",
             "-f", "mp4",
@@ -908,6 +921,8 @@ def burn_clip_overlays(
     finally:
         if staging_path.exists():
             staging_path.unlink(missing_ok=True)
+        if brand_file:
+            brand_file.unlink(missing_ok=True)
         if headline_file and headline_file.exists():
             headline_file.unlink(missing_ok=True)
 
