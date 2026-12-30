@@ -198,15 +198,35 @@ def _sanitize_creator_name(name: str) -> str:
 
 def _validate_ai_url(url: str) -> None:
     raw = (url or "").strip()
-    if not raw.startswith(("http://", "https://")):
+    if not raw:
         return
+    import ipaddress
     import urllib.parse
-    parsed = urllib.parse.urlparse(raw)
+
+    candidate = raw
+    has_scheme = "://" in candidate
+    if not has_scheme:
+        # Check bare host:port or host/path inputs (unless recognizable API key or keyword)
+        if re.fullmatch(r"[A-Za-z0-9_.-]+:\d+(/.*)?", candidate):
+            candidate = f"http://{candidate}"
+            has_scheme = True
+        else:
+            return
+
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="Only http:// and https:// AI endpoint URLs are allowed.")
     host = (parsed.hostname or "").lower()
-    if parsed.scheme not in ("http", "https") or not host:
+    if not host:
         raise HTTPException(status_code=400, detail="Invalid AI endpoint URL.")
     if host in ("169.254.169.254", "metadata.google.internal", "metadata"):
         raise HTTPException(status_code=400, detail="Blocked metadata endpoint URL.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip == ipaddress.ip_address("0.0.0.0"):
+            raise HTTPException(status_code=400, detail="Blocked unsafe endpoint IP address.")
+    except ValueError:
+        pass
 
 
 def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
@@ -418,7 +438,9 @@ def _sanitize_settings(settings: dict) -> dict:
 def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple[bool, str]:
     if not api_key:
         return False, "API key cannot be empty."
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", (model_name or "").strip()):
+        return False, "Invalid Gemini model name."
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name.strip()}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": "Respond with OK."}]}],
         "generationConfig": {"maxOutputTokens": 10}
@@ -447,31 +469,38 @@ def test_gemini_key(api_key: str, model_name: str = "gemini-1.5-flash") -> tuple
 
 def get_ollama_models(host: str = "http://127.0.0.1:11434") -> list[str]:
     try:
+        _validate_ai_url(host)
         url = f"{host.rstrip('/')}/api/tags"
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with urllib.request.urlopen(req, timeout=2) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return [m["name"] for m in data.get("models", [])]
+            return [m["name"] for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
     except Exception:
         return []
 
 
 def test_ollama_model(model_name: str = "gemma2:9b", host: str = "http://127.0.0.1:11434") -> tuple[bool, str]:
     try:
+        _validate_ai_url(host)
         url = f"{host.rstrip('/')}/api/tags"
         req = urllib.request.Request(url, method="GET")
         with urllib.request.urlopen(req, timeout=6) as resp:
             if resp.status == 200:
                 data = json.loads(resp.read().decode("utf-8"))
-                models = [m["name"] for m in data.get("models", [])]
-                clean_target = model_name.split(":")[0] if ":" in model_name else model_name
-                matched = [m for m in models if model_name in m or clean_target in m]
+                models = [m["name"] for m in data.get("models", []) if isinstance(m, dict) and m.get("name")]
+                if not models:
+                    return False, f"Ollama is reachable at {host}, but no models are installed yet (run 'ollama pull {model_name}')."
+                req_norm = (model_name or "").strip().lower()
+                matched = [
+                    m for m in models
+                    if m.lower() == req_norm or (":" not in req_norm and m.lower().split(":")[0] == req_norm)
+                ]
                 if matched:
                     return True, f"Connected to local Ollama! Model '{matched[0]}' verified and ready."
-                elif models:
-                    return True, f"Connected to local Ollama! Found models: {', '.join(models)}."
-                return True, f"Connected to local Ollama at {host}."
+                return False, f"Model '{model_name}' is not installed in Ollama. Installed: {', '.join(models)}."
             return False, f"Ollama returned HTTP {resp.status}"
+    except HTTPException as he:
+        return False, he.detail
     except urllib.error.URLError as e:
         return False, f"Could not connect to Ollama at {host}. Is Ollama running? ({e.reason})"
     except Exception as e:
@@ -480,6 +509,7 @@ def test_ollama_model(model_name: str = "gemma2:9b", host: str = "http://127.0.0
 
 def test_openai_compat(endpoint: str, api_key: str = "", model: str = "gpt-4o-mini") -> tuple[bool, str]:
     try:
+        _validate_ai_url(endpoint)
         url = f"{endpoint.rstrip('/')}/chat/completions"
         headers = {"Content-Type": "application/json"}
         if api_key and api_key != "lm-studio":
@@ -487,7 +517,7 @@ def test_openai_compat(endpoint: str, api_key: str = "", model: str = "gpt-4o-mi
         payload = {
             "model": model or "gpt-4o-mini",
             "messages": [{"role": "user", "content": "Respond with OK."}],
-            "max_tokens": 8
+            "max_tokens": 16
         }
         req = urllib.request.Request(
             url,
@@ -498,9 +528,12 @@ def test_openai_compat(endpoint: str, api_key: str = "", model: str = "gpt-4o-mi
         with urllib.request.urlopen(req, timeout=12) as resp:
             if resp.status == 200:
                 data = json.loads(resp.read().decode("utf-8"))
-                ans = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                choices = data.get("choices") or []
+                ans = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
                 return True, f"Connected to OpenAI-compatible endpoint ({model or 'default'})! Response: {ans[:30]}"
             return False, f"Endpoint returned HTTP {resp.status}"
+    except HTTPException as he:
+        return False, he.detail
     except urllib.error.HTTPError as he:
         try:
             err = json.loads(he.read().decode("utf-8"))
@@ -516,15 +549,10 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
     """
     Intelligently analyzes any input string (API key, local host URL, cloud endpoint)
     and identifies the provider, host/endpoint, API key, and suggested model.
-    Accepts:
-      - Google Gemini: 'AIzaSy...', full Google API URL, 'gemini-1.5-flash'
-      - Local Ollama: 'http://localhost:11434', 'http://127.0.0.1:11434', 'ollama'
-      - LM Studio: 'http://localhost:1234', 'http://127.0.0.1:1234/v1', 'lmstudio'
-      - OpenAI / OpenRouter / Groq: 'sk-...', 'https://openrouter.ai/api/v1', 'https://api.groq.com/openai/v1', 'https://api.openai.com/v1'
-      - Built-in / Offline: '', 'builtin', 'offline'
     """
     raw = (api_link or "").strip()
-    if not raw or raw.lower() in ("builtin", "offline", "none", "local_heuristic"):
+    raw_low = raw.lower()
+    if not raw or raw_low in ("builtin", "offline", "none", "local_heuristic"):
         return {
             "provider": "builtin",
             "type_label": "Built-in Offline Engine",
@@ -536,8 +564,10 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
             "description": "Zero network, instant local heuristic viral title engine."
         }
 
-    # Gemini check: starts with AIza or contains googleapis.com or gemini keyword
-    if raw.startswith("AIza") or "generativelanguage.googleapis.com" in raw.lower() or ("gemini" in raw.lower() and not raw.startswith("http")):
+    # Gemini check: AIza API keys or native Google Generative Language URLs (not /openai OpenAI-compat)
+    is_gemini_url = "generativelanguage.googleapis.com" in raw_low and "/openai" not in raw_low
+    is_gemini_key = raw.startswith("AIza") or ("gemini" in raw_low and "://" not in raw and ":" not in raw and not raw_low.startswith("gemini-"))
+    if is_gemini_key or is_gemini_url:
         key = raw
         if "key=" in raw:
             try:
@@ -559,15 +589,16 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
             "description": "Google Generative Language API for viral titles."
         }
 
-    # Ollama check: contains :11434 or ollama
-    if ":11434" in raw or "ollama" in raw.lower():
+    # Ollama check: :11434 or ollama keyword without OpenAI /v1 path
+    if ":11434" in raw or ("ollama" in raw_low and "/v1" not in raw_low):
         host = raw
-        if not host.startswith("http://") and not host.startswith("https://"):
+        if not host.lower().startswith(("http://", "https://")):
             host = f"http://{host}"
         for suffix in ["/api/generate", "/api/tags", "/api", "/v1"]:
             if host.endswith(suffix):
                 host = host[:-len(suffix)]
         host = host.rstrip("/")
+        _validate_ai_url(host)
         models = get_ollama_models(host)
         model = models[0] if models else "gemma2:9b"
         return {
@@ -583,12 +614,13 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
         }
 
     # LM Studio check: :1234 or lmstudio
-    if ":1234" in raw or "lmstudio" in raw.lower():
+    if ":1234" in raw or "lmstudio" in raw_low:
         endpoint = raw
-        if not endpoint.startswith("http://") and not endpoint.startswith("https://"):
+        if not endpoint.lower().startswith(("http://", "https://")):
             endpoint = f"http://{endpoint}"
         if not endpoint.endswith("/v1"):
             endpoint = endpoint.rstrip("/") + "/v1"
+        _validate_ai_url(endpoint)
         return {
             "provider": "openai_compat",
             "type_label": "LM Studio (Local)",
@@ -600,21 +632,26 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
             "description": f"Local LM Studio OpenAI-compatible endpoint at {endpoint}."
         }
 
-    # OpenAI / OpenRouter / Groq / OpenAI-compatible check: starts with sk- or domain keywords
-    if raw.startswith("sk-") or any(dom in raw.lower() for dom in ["openai.com", "openrouter.ai", "groq.com", "/v1"]):
+    # OpenAI / OpenRouter / Groq / OpenAI-compatible check
+    if raw.startswith(("sk-", "gsk_")) or any(dom in raw_low for dom in ["openai.com", "openrouter.ai", "groq.com", "/v1", "/openai"]):
         endpoint = "https://api.openai.com/v1"
         api_key = ""
         model = "gpt-4o-mini"
-        if raw.startswith("sk-"):
+        if raw.startswith("gsk_"):
             api_key = raw
-            if "openrouter" in raw.lower():
+            endpoint = "https://api.groq.com/openai/v1"
+            model = "llama-3.3-70b-versatile"
+        elif raw.startswith("sk-"):
+            api_key = raw
+            if raw.startswith("sk-or-") or "openrouter" in raw_low:
                 endpoint = "https://openrouter.ai/api/v1"
                 model = "meta-llama/llama-3.3-70b-instruct"
-        elif raw.startswith("http"):
+        elif raw_low.startswith(("http://", "https://")):
+            _validate_ai_url(raw)
             endpoint = raw.rstrip("/")
-            if "groq.com" in raw.lower():
+            if "groq.com" in raw_low:
                 model = "llama-3.3-70b-versatile"
-            elif "openrouter.ai" in raw.lower():
+            elif "openrouter.ai" in raw_low:
                 model = "meta-llama/llama-3.3-70b-instruct"
         return {
             "provider": "openai_compat",
@@ -628,7 +665,8 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
         }
 
     # Generic HTTP/HTTPS URL
-    if raw.startswith("http://") or raw.startswith("https://"):
+    if raw_low.startswith(("http://", "https://")):
+        _validate_ai_url(raw)
         return {
             "provider": "openai_compat",
             "type_label": "Custom AI API Endpoint",
@@ -640,15 +678,15 @@ def parse_and_detect_ai_link(api_link: str) -> dict:
             "description": f"Custom AI HTTP endpoint at {raw}."
         }
 
-    # Default fallback: Treat unrecognized string as an API Key
+    # Default fallback for bare unrecognized tokens: treat as OpenAI-compat key unless Gemini-shaped
     return {
-        "provider": "gemini",
-        "type_label": "Google Gemini (Key)",
+        "provider": "openai_compat",
+        "type_label": "Custom API Key",
         "type_badge": "API Key",
-        "color": "indigo",
-        "endpoint": "https://generativelanguage.googleapis.com",
+        "color": "sky",
+        "endpoint": "https://api.openai.com/v1",
         "api_key": raw,
-        "model": "gemini-1.5-flash",
+        "model": "gpt-4o-mini",
         "description": "API Key detected for viral title generation."
     }
 
@@ -659,6 +697,8 @@ def call_gemini_title_generator(dialogue: str, creator_name: str, user_id: int |
     if not api_key or not dialogue:
         return None
     model_name = settings.get("gemini_model", "gemini-1.5-flash").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", model_name):
+        return None
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
     prompt = (
         f"You are a viral YouTube Shorts and TikTok headline editor for live stream clips.\n"
@@ -676,7 +716,7 @@ def call_gemini_title_generator(dialogue: str, creator_name: str, user_id: int |
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.7,
-            "maxOutputTokens": 30
+            "maxOutputTokens": 64
         }
     }
     try:
@@ -688,9 +728,10 @@ def call_gemini_title_generator(dialogue: str, creator_name: str, user_id: int |
         )
         with urllib.request.urlopen(req, timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            candidates = data.get("candidates", [])
+            candidates = data.get("candidates") or []
             if candidates:
-                text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                text = (parts[0].get("text") or "").strip() if parts else ""
                 clean = text.replace('"', '').replace("'", "").replace("\n", " ").strip().upper()
                 for pfx in ["HEADLINE:", "TITLE:", "SHORT TITLE:"]:
                     if clean.startswith(pfx):
@@ -779,7 +820,7 @@ def call_openai_compat_title_generator(dialogue: str, creator_name: str, user_id
             {"role": "user", "content": prompt}
         ],
         "temperature": 0.7,
-        "max_tokens": 30
+        "max_tokens": 64
     }
     try:
         req = urllib.request.Request(
@@ -790,7 +831,8 @@ def call_openai_compat_title_generator(dialogue: str, creator_name: str, user_id
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            raw = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            choices = data.get("choices") or []
+            raw = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
             clean = raw.replace('"', '').replace("'", "").replace("\n", " ").strip().upper()
             for pfx in ["HEADLINE:", "TITLE:", "SHORT TITLE:"]:
                 if clean.startswith(pfx):
@@ -805,30 +847,16 @@ def call_openai_compat_title_generator(dialogue: str, creator_name: str, user_id
 
 def call_ai_title_generator(dialogue: str, creator_name: str, user_id: int | None = None) -> str | None:
     settings = load_settings(user_id)
-    provider = settings.get("provider", "gemini" if settings.get("gemini_api_key") else "ollama")
+    provider = settings.get("provider", "gemini" if settings.get("gemini_api_key") else "builtin")
 
     if provider == "builtin":
         return None
-
     if provider == "ollama":
-        res = call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
-        if res:
-            return res
-        if settings.get("gemini_api_key"):
-            return call_gemini_title_generator(dialogue, creator_name, user_id=user_id)
-    elif provider == "openai_compat":
-        res = call_openai_compat_title_generator(dialogue, creator_name, user_id=user_id)
-        if res:
-            return res
         return call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
-    else:
-        # Default or Gemini
-        res = call_gemini_title_generator(dialogue, creator_name, user_id=user_id)
-        if res:
-            return res
-        # Fall back to local Ollama if gemini failed or has no key
-        return call_ollama_title_generator(dialogue, creator_name, user_id=user_id)
-
+    if provider == "openai_compat":
+        return call_openai_compat_title_generator(dialogue, creator_name, user_id=user_id)
+    if provider == "gemini":
+        return call_gemini_title_generator(dialogue, creator_name, user_id=user_id)
     return None
 
 
@@ -2933,11 +2961,11 @@ class AIDetectRequest(BaseModel):
 
 
 class AISettingsRequest(BaseModel):
-    provider: Optional[str] = "gemini"
+    provider: Optional[str] = None
     gemini_api_key: Optional[str] = None
-    gemini_model: Optional[str] = "gemini-1.5-flash"
-    local_host: Optional[str] = "http://127.0.0.1:11434"
-    local_model: Optional[str] = "gemma2:9b"
+    gemini_model: Optional[str] = None
+    local_host: Optional[str] = None
+    local_model: Optional[str] = None
     universal_link: Optional[str] = None
     api_endpoint: Optional[str] = None
     api_key: Optional[str] = None
@@ -2958,6 +2986,8 @@ class AITestRequest(BaseModel):
 
 @app.post("/api/settings/ai/detect")
 def api_detect_ai(req: AIDetectRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=30, window_sec=60)
+    _validate_ai_url(req.api_link)
     detection = parse_and_detect_ai_link(req.api_link)
     return {"status": "ok", "detection": _sanitize_detection(detection)}
 
@@ -3011,7 +3041,7 @@ def api_save_universal_ai(req: UniversalAISettingsRequest, user: dict = Depends(
 
     updates = {
         "provider": provider,
-        "universal_link": raw_link,
+        "universal_link": "" if provider == "builtin" else raw_link,
     }
     if provider == "gemini":
         updates["gemini_api_key"] = detection.get("api_key", "").strip()
@@ -3043,18 +3073,18 @@ def api_get_ai_settings(user: dict = Depends(get_current_user)):
     raw_api_key = settings.get("api_key", "").strip()
     masked = _mask_secret(raw_key)
     host = settings.get("local_host", "http://127.0.0.1:11434")
-    installed_ollama_models = get_ollama_models(host)
+    active_provider = settings.get("provider", "builtin")
+    installed_ollama_models = get_ollama_models(host) if active_provider == "ollama" else []
 
     universal_link = settings.get("universal_link", "")
     if not universal_link:
-        if raw_key:
+        if active_provider == "gemini" and raw_key:
             universal_link = raw_key
-        elif settings.get("provider") == "ollama":
+        elif active_provider == "ollama":
             universal_link = host
-        elif settings.get("provider") == "openai_compat":
+        elif active_provider == "openai_compat":
             universal_link = settings.get("api_endpoint", "")
 
-    active_provider = settings.get("provider", "gemini" if raw_key else "ollama")
     masked_link = _mask_universal_link(universal_link, [raw_key, raw_api_key])
     has_saved_secret = bool(
         (active_provider == "gemini" and raw_key)
@@ -3064,7 +3094,7 @@ def api_get_ai_settings(user: dict = Depends(get_current_user)):
     current_detection = _sanitize_detection(parse_and_detect_ai_link(universal_link))
 
     return {
-        "provider": settings.get("provider", "gemini" if raw_key else "ollama"),
+        "provider": active_provider,
         "universal_link": masked_link,
         "masked_link": masked_link,
         "has_saved_secret": has_saved_secret,
@@ -3083,8 +3113,15 @@ def api_get_ai_settings(user: dict = Depends(get_current_user)):
 
 @app.post("/api/settings/ai")
 def api_save_ai_settings(req: AISettingsRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=20, window_sec=60)
+    if req.local_host:
+        _validate_ai_url(req.local_host)
+    if req.api_endpoint:
+        _validate_ai_url(req.api_endpoint)
+    if req.universal_link:
+        _validate_ai_url(req.universal_link)
     updates = {}
-    if req.provider:
+    if req.provider is not None:
         updates["provider"] = req.provider
     if req.gemini_api_key is not None:
         updates["gemini_api_key"] = req.gemini_api_key.strip()
@@ -3216,6 +3253,7 @@ def api_get_gemini_settings(user: dict = Depends(get_current_user)):
 
 @app.post("/api/settings/gemini")
 def api_save_gemini_settings(req: GeminiSettingsRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=20, window_sec=60)
     key = req.api_key.strip()
     model = (req.model or "gemini-1.5-flash").strip()
     if not key:
@@ -3224,7 +3262,12 @@ def api_save_gemini_settings(req: GeminiSettingsRequest, user: dict = Depends(ge
         ok, msg = test_gemini_key(key, model)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
-    save_settings({"gemini_api_key": key, "gemini_model": model}, user["id"])
+    save_settings({
+        "provider": "gemini",
+        "gemini_api_key": key,
+        "gemini_model": model,
+        "universal_link": key,
+    }, user["id"])
     masked = _mask_secret(key)
     return {
         "status": "ok",
@@ -3237,6 +3280,7 @@ def api_save_gemini_settings(req: GeminiSettingsRequest, user: dict = Depends(ge
 
 @app.post("/api/settings/gemini/test")
 def api_test_gemini(req: GeminiTestRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"ai:{user['id']}", max_calls=20, window_sec=60)
     key = (req.api_key or "").strip()
     if not key:
         settings = load_settings(user["id"])
@@ -3252,7 +3296,12 @@ def api_test_gemini(req: GeminiTestRequest, user: dict = Depends(get_current_use
 
 @app.delete("/api/settings/gemini")
 def api_delete_gemini_settings(user: dict = Depends(get_current_user)):
-    save_settings({"gemini_api_key": ""}, user["id"])
+    cur = load_settings(user["id"])
+    updates = {"gemini_api_key": ""}
+    if cur.get("provider") == "gemini":
+        updates["provider"] = "builtin"
+        updates["universal_link"] = ""
+    save_settings(updates, user["id"])
     return {"status": "ok", "message": "Gemini API key removed."}
 
 
