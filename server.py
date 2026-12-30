@@ -29,7 +29,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
@@ -61,7 +61,31 @@ from clip_watcher import (
     trim_clip_file,
 )
 
-app = FastAPI(title="clip-watcher Studio")
+def _shutdown_cleanup():
+    with _MANAGERS_LOCK:
+        managers = list(_USER_MANAGERS.values())
+    for mgr in managers:
+        mgr.velocity_thread_running = False
+        with mgr.lock:
+            for sess in list(mgr.sessions.values()):
+                try:
+                    if sess.is_running:
+                        sess.stop()
+                    if sess.chat_listener:
+                        sess.chat_listener.stop()
+                except Exception:
+                    pass
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        _shutdown_cleanup()
+
+
+app = FastAPI(title="clip-watcher Studio", lifespan=_lifespan)
 
 _ALLOWED_ORIGINS = [
     o.strip()
@@ -3308,23 +3332,6 @@ def api_delete_gemini_settings(user: dict = Depends(get_current_user)):
 @app.get("/", response_class=HTMLResponse)
 def index_page():
     return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.on_event("shutdown")
-def _shutdown_cleanup():
-    with _MANAGERS_LOCK:
-        managers = list(_USER_MANAGERS.values())
-    for mgr in managers:
-        mgr.velocity_thread_running = False
-        with mgr.lock:
-            for sess in list(mgr.sessions.values()):
-                try:
-                    if sess.is_running:
-                        sess.stop()
-                    if sess.chat_listener:
-                        sess.chat_listener.stop()
-                except Exception:
-                    pass
 
 
 def main():
