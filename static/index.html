@@ -92,15 +92,15 @@
         </div>
       </button>
 
-      <!-- Gemini AI Key Shortcut -->
+      <!-- Title Settings Shortcut -->
       <button onclick="openGeminiModal()"
         title="Configure clip titles"
-        class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-indigo-500/30 transition flex items-center justify-between cursor-pointer group">
+        class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white bg-white/[0.02] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/15 transition flex items-center justify-between cursor-pointer group">
         <div class="flex items-center gap-2">
-          <svg class="w-3.5 h-3.5 fill-indigo-400 group-hover:fill-indigo-300 transition" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
-          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">AI titles</span>
+          <svg class="w-3.5 h-3.5 text-neutral-400 group-hover:text-white transition" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+          <span class="text-[11px] font-medium text-neutral-300 group-hover:text-white">Title link</span>
         </div>
-        <span id="sidebar-gemini-badge" class="text-[9px] font-mono text-neutral-500 group-hover:text-indigo-300 uppercase font-semibold">KEY</span>
+        <span id="sidebar-gemini-badge" class="text-[9px] font-mono text-neutral-500 group-hover:text-neutral-300 uppercase font-semibold">OFF</span>
       </button>
     </div>
 
@@ -123,11 +123,11 @@
           </div>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
-          <!-- Gemini AI Key Button -->
+          <!-- Title Settings Button -->
           <button onclick="openGeminiModal()" id="btn-top-gemini"
             title="Configure clip titles"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer">
-            <svg class="w-3.5 h-3.5 fill-indigo-400" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] hover:bg-neutral-800 border border-white/10 text-neutral-300 hover:text-white transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
             <span id="top-gemini-label">Title settings</span>
           </button>
 
@@ -790,136 +790,45 @@
     </div>
   </div>
 
-  <!-- MODAL: Universal AI Engine (Single Place for All API Links & Keys) -->
+  <!-- MODAL: Minimal Title Endpoint Settings -->
   <div id="modal-gemini-key" role="dialog" aria-modal="true" aria-label="Clip title settings" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="bg-[#0f1015] border border-white/15 rounded-3xl p-6 w-full max-w-lg shadow-2xl space-y-4">
-      
-      <!-- Modal Header -->
-      <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500/20 via-purple-500/20 to-emerald-500/20 border border-white/15 flex items-center justify-center text-indigo-300">
-            <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
-          </div>
-          <div>
-            <h3 class="font-extrabold text-sm text-white flex items-center gap-2">
-              <span>Clip title settings</span>
-              <span id="header-engine-chip" class="text-[9px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold uppercase">Ready</span>
-            </h3>
-            <p class="text-[11px] text-neutral-400">Choose how Clip Max suggests titles.</p>
-          </div>
+    <div class="bg-[#0f1015] border border-white/15 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="font-bold text-sm text-white">Clip title settings</h3>
+          <p class="text-xs text-neutral-400 mt-1">Paste an endpoint URL or API key to generate clip titles, or leave blank to use clip transcripts.</p>
         </div>
         <button aria-label="Close dialog" onclick="closeGeminiModal()" class="text-neutral-400 hover:text-white text-xl cursor-pointer leading-none">&times;</button>
       </div>
 
-      <!-- SINGLE UNIVERSAL INPUT -->
       <div class="space-y-2">
-        <label class="block font-semibold text-xs text-neutral-300 flex items-center justify-between">
-          <span>API key or endpoint</span>
-          <span id="universal-active-pill" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-neutral-400">
-            Provider
-          </span>
-        </label>
-
+        <label for="modal-input-universal-link" class="block font-medium text-xs text-neutral-300">Link or API key</label>
         <div class="relative flex items-center">
-          <div class="absolute left-3.5 text-neutral-500 pointer-events-none" id="universal-input-icon">
+          <div class="absolute left-3 text-neutral-500 pointer-events-none" id="universal-input-icon">
             <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"/></svg>
           </div>
           <input id="modal-input-universal-link" aria-label="API key or endpoint" type="password" autocomplete="off"
             oninput="onUniversalLinkInput(this.value)"
-            placeholder="Paste Gemini key (AIza...), Ollama URL (http://127.0.0.1:11434), OpenAI, or Groq..."
-            class="w-full bg-black/80 border border-white/15 rounded-xl pl-10 pr-24 py-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-indigo-400 font-mono transition shadow-inner" />
-          <div class="absolute right-2 flex items-center gap-1">
-            <button type="button" onclick="pasteFromClipboard()" class="text-[10px] font-bold text-neutral-300 hover:text-white px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 cursor-pointer transition border border-white/10">
-              PASTE
-            </button>
-            <button type="button" aria-label="Clear key or endpoint" onclick="clearUniversalInput()" class="text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear input">
-              &times;
-            </button>
-          </div>
+            placeholder="https://... or API key (optional)"
+            class="w-full bg-black/80 border border-white/15 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40 font-mono transition" />
+          <button type="button" aria-label="Clear key or endpoint" onclick="clearUniversalInput()" class="absolute right-2.5 text-neutral-500 hover:text-rose-400 p-1 text-sm cursor-pointer" title="Clear">
+            &times;
+          </button>
         </div>
+        <p id="detect-provider-desc" class="text-[11px] text-neutral-400">Uses clip transcripts locally (no external request).</p>
       </div>
 
-      <!-- LIVE AUTO-DETECTION CARD -->
-      <div id="universal-detect-card" class="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 text-xs transition flex items-center justify-between">
-        <div class="flex items-center gap-3 overflow-hidden">
-          <span id="detect-status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-          <div class="overflow-hidden">
-            <div class="flex items-center gap-2">
-              <span id="detect-provider-title" class="font-bold text-white truncate">Local Ollama Engine</span>
-              <span id="detect-provider-badge" class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold uppercase shrink-0">LOCAL</span>
-            </div>
-            <p id="detect-provider-desc" class="text-[11px] text-neutral-400 mt-0.5 truncate">Found at http://127.0.0.1:11434 &bull; Model: gemma2:9b</p>
-          </div>
-        </div>
-        <button type="button" onclick="testUniversalAI()" id="btn-detect-test"
-          class="shrink-0 bg-white/10 hover:bg-white/20 text-white font-semibold px-3 py-1.5 rounded-lg text-xs cursor-pointer transition border border-white/10 flex items-center gap-1">
-          <span>Test</span>
+      <div id="universal-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
+
+      <div class="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
+        <button type="button" onclick="closeGeminiModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white transition cursor-pointer">
+          Cancel
         </button>
-      </div>
-
-      <!-- 1-CLICK QUICK PRESET CHIPS -->
-      <div class="space-y-1.5">
-        <div class="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">Providers</div>
-        <div class="flex flex-wrap gap-1.5">
-          <button type="button" onclick="fillPresetLink('ollama')"
-            class="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>⚡ Local Ollama</span>
-            <span class="text-[9px] font-mono opacity-70">11434</span>
-          </button>
-          <button type="button" onclick="fillPresetLink('gemini')"
-            class="px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>💎 Google Gemini</span>
-            <span class="text-[9px] font-mono opacity-70">Cloud</span>
-          </button>
-          <button type="button" onclick="fillPresetLink('lmstudio')"
-            class="px-2.5 py-1 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>🧠 LM Studio</span>
-            <span class="text-[9px] font-mono opacity-70">1234</span>
-          </button>
-          <button type="button" onclick="fillPresetLink('openrouter')"
-            class="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>🚀 OpenRouter</span>
-          </button>
-          <button type="button" onclick="fillPresetLink('builtin')"
-            class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 text-[11px] font-medium transition cursor-pointer flex items-center gap-1.5">
-            <span>⚙ Built-in Offline</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- DYNAMIC MODEL SELECTION -->
-      <div id="universal-model-container" class="space-y-1.5">
-        <div class="flex items-center justify-between text-xs">
-          <label class="font-medium text-neutral-300" for="universal-select-model">Target model</label>
-          <span id="model-count-label" class="text-[10px] font-mono text-neutral-400">Auto-Detected</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <select id="universal-select-model" onchange="onModelSelectChange(this.value)"
-            class="w-full bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-neutral-200 focus:outline-none focus:border-indigo-400 cursor-pointer font-mono">
-            <option value="gemma2:9b">gemma2:9b (Installed Local)</option>
-          </select>
-          <input aria-label="Custom model name" id="universal-custom-model" type="text" placeholder="Or custom model name..."
-            class="hidden w-1/2 bg-black/70 border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono" />
-        </div>
-      </div>
-
-      <!-- FEEDBACK MESSAGE ALERT BOX -->
-      <div id="universal-feedback" class="hidden p-3 rounded-xl text-xs font-mono"></div>
-
-      <!-- ACTION FOOTER -->
-      <div class="flex items-center justify-between pt-3 border-t border-white/10">
-        <button type="button" onclick="resetToBuiltin()" class="text-xs text-neutral-400 hover:text-rose-400 font-medium transition cursor-pointer">
-          Use offline titles
+        <button type="button" onclick="saveUniversalAI()" id="btn-universal-save"
+          class="bg-white hover:bg-neutral-200 text-black font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer">
+          Save settings
         </button>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="closeGeminiModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white transition cursor-pointer">
-            Cancel
-          </button>
-          <button type="button" onclick="saveUniversalAI()" id="btn-universal-save"
-            class="bg-white hover:bg-neutral-200 text-black font-bold px-5 py-2 rounded-xl text-xs transition cursor-pointer shadow-lg hover:shadow-white/20">
-            Save settings
-          </button>
-        </div>
       </div>
 
     </div>

@@ -1392,16 +1392,14 @@
     }
 
     // ==========================================================
-    // AI & Local Model Management (Google Gemini & Local Ollama)
+    // Minimal Title Endpoint Settings
     // ==========================================================
-    // ==========================================================
-    // Universal AI Engine Management (Single Place for All Types)
-    // ==========================================================
-    let currentAIProvider = 'ollama';
+    let currentAIProvider = 'builtin';
+    let detectedAIModel = 'rule-based';
     let settingsRevision = 0;
     function pendingProvider(pending) {
-      document.getElementById('btn-universal-save').disabled = pending;
-      document.getElementById('btn-detect-test').disabled = pending;
+      const saveBtn = document.getElementById('btn-universal-save');
+      if (saveBtn) saveBtn.disabled = pending;
     }
     let hasSavedAISecret = false;
     let detectDebounceTimer = null;
@@ -1423,48 +1421,13 @@
     }
 
     function clearUniversalInput() {
+      hasSavedAISecret = false;
       const inp = document.getElementById('modal-input-universal-link');
       if (inp) {
         inp.value = '';
-        inp.placeholder = 'Paste Gemini key (AIza...), Ollama URL (http://127.0.0.1:11434), OpenAI, or Groq...';
+        inp.placeholder = 'https://... or API key (optional)';
         onUniversalLinkInput('');
       }
-    }
-
-    async function pasteFromClipboard() {
-      try {
-        const text = await navigator.clipboard.readText();
-        const inp = document.getElementById('modal-input-universal-link');
-        if (inp && text) {
-          inp.value = text.trim();
-          onUniversalLinkInput(inp.value);
-        }
-      } catch (err) {
-        const inp = document.getElementById('modal-input-universal-link');
-        if (inp) inp.focus();
-      }
-    }
-
-    function fillPresetLink(type) {
-      const inp = document.getElementById('modal-input-universal-link');
-      if (!inp) return;
-      if (type === 'ollama') {
-        inp.value = 'http://127.0.0.1:11434';
-      } else if (type === 'gemini') {
-        inp.value = '';
-        inp.placeholder = 'Paste a Google Gemini API key';
-        pendingProvider(true);
-        inp.focus();
-        inp.select();
-        return;
-      } else if (type === 'lmstudio') {
-        inp.value = 'http://127.0.0.1:1234/v1';
-      } else if (type === 'openrouter') {
-        inp.value = 'https://openrouter.ai/api/v1';
-      } else if (type === 'builtin') {
-        inp.value = 'builtin';
-      }
-      onUniversalLinkInput(inp.value);
     }
 
     function onUniversalLinkInput(val) {
@@ -1480,110 +1443,18 @@
         const data = await postAction('/api/settings/ai/detect', {api_link: val});
         if (revision === settingsRevision) renderDetectionUI(data.detection);
       } catch (error) {
-        if (revision === settingsRevision) showToast('Could not detect the provider. Check the endpoint.', 'warning');
+        if (revision === settingsRevision) showToast('Could not detect the link type. Check the URL.', 'warning');
       }
     }
 
     function renderDetectionUI(det) {
       pendingProvider(false);
-
-      const title = document.getElementById('detect-provider-title');
-      const badge = document.getElementById('detect-provider-badge');
+      detectedAIModel = (det && det.model) || 'rule-based';
       const desc = document.getElementById('detect-provider-desc');
-      const dot = document.getElementById('detect-status-dot');
-      const chip = document.getElementById('header-engine-chip');
-      const pill = document.getElementById('universal-active-pill');
-      const modelSelect = document.getElementById('universal-select-model');
-      const modelCount = document.getElementById('model-count-label');
-
-      if (title) title.textContent = det.type_label || 'Detected Engine';
-      if (badge) {
-        badge.textContent = det.type_badge || det.provider.toUpperCase();
-        if (det.color === 'emerald') {
-          badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold uppercase shrink-0";
-        } else if (det.color === 'indigo') {
-          badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 font-bold uppercase shrink-0";
-        } else if (det.color === 'purple' || det.color === 'violet') {
-          badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 border border-purple-500/30 font-bold uppercase shrink-0";
-        } else if (det.color === 'sky') {
-          badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 border border-sky-500/30 font-bold uppercase shrink-0";
-        } else {
-          badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/20 font-bold uppercase shrink-0";
-        }
-      }
-      if (desc) desc.textContent = det.description || `Model: ${det.model || 'auto'}`;
-      if (dot) {
-        if (det.provider === 'builtin') {
-          dot.className = "w-2.5 h-2.5 rounded-full bg-neutral-400 shrink-0";
-        } else if (det.color === 'emerald') {
-          dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
-        } else {
-          dot.className = "w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse shrink-0";
-        }
-      }
-      if (chip) chip.textContent = det.type_badge || det.provider.toUpperCase();
-      if (pill) pill.textContent = `Type: ${det.type_label}`;
-
-      const builtin = det.provider === 'builtin';
-      const models = [...new Set([det.model, ...(det.models || [])].filter(Boolean))];
-      if (builtin) models.splice(0, models.length, 'rule-based');
-      modelSelect.replaceChildren(...models.map(name => new Option(builtin ? 'Transcript or file name' : name, name)));
-      const custom = document.getElementById('universal-custom-model');
-      custom.value = '';
-      custom.classList.add('hidden');
-      if (!builtin) modelSelect.add(new Option('Enter model name…', '__custom__'));
-      modelSelect.disabled = builtin;
-      modelCount.textContent = builtin ? 'On device' : 'Provider model';
-      onModelSelectChange(modelSelect.value);
-    }
-
-    function onModelSelectChange(value) {
-      const custom = document.getElementById('universal-custom-model');
-      custom.classList.toggle('hidden', value !== '__custom__');
-      if (value === '__custom__') custom.focus();
-    }
-
-    function selectedModel() {
-      const value = document.getElementById('universal-select-model').value;
-      return value === '__custom__' ? document.getElementById('universal-custom-model').value.trim() : value;
-    }
-
-    async function testUniversalAI() {
-      const inp = document.getElementById('modal-input-universal-link');
-      const fb = document.getElementById('universal-feedback');
-      const btn = document.getElementById('btn-detect-test');
-
-      const rawLink = inp ? inp.value.trim() : '';
-      const model = selectedModel();
-      if (!model) return showToast('Enter a model name.', 'warning');
-
-      fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
-      fb.textContent = "Testing connection to API link/endpoint...";
-      fb.classList.remove('hidden');
-      if (btn) btn.disabled = true;
-
-      try {
-        const res = await fetch('/api/settings/ai/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            api_link: rawLink,
-            model: model
-          })
-        });
-        const data = await res.json();
-        if (res.ok) {
-          fb.className = "p-3 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
-          fb.textContent = "✓ " + data.message;
-        } else {
-          fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-          fb.textContent = "✕ " + (data.detail || "Connection test failed");
-        }
-      } catch (err) {
-        fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-        fb.textContent = "✕ Network error: " + err;
-      } finally {
-        if (btn) btn.disabled = false;
+      if (desc) {
+        desc.textContent = det.provider === 'builtin'
+          ? 'Uses clip transcripts locally (no external request).'
+          : (det.description || `${det.type_label || det.provider} (${detectedAIModel})`);
       }
     }
 
@@ -1594,10 +1465,9 @@
 
       const typedLink = inp ? inp.value.trim() : '';
       const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
-      const model = overrideLink === 'builtin' ? 'rule-based' : selectedModel();
-      if (!model) return showToast('Enter a model name.', 'warning');
+      const model = rawLink === 'builtin' ? 'rule-based' : (detectedAIModel || 'default');
 
-      fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
+      fb.className = "p-2.5 rounded-xl text-xs font-mono bg-white/5 text-neutral-300 border border-white/10";
       fb.textContent = "Saving title settings…";
       fb.classList.remove('hidden');
       if (saveBtn) saveBtn.disabled = true;
@@ -1614,25 +1484,19 @@
         });
         const data = await res.json();
         if (res.ok) {
-          fb.className = "p-3 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
-          fb.textContent = "✓ " + data.message;
           closeGeminiModal();
           showToast('Title settings saved.', 'success');
           pollStatus();
         } else {
-          fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
-          fb.textContent = "✕ " + (data.detail || "Failed to save AI configuration");
+          fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+          fb.textContent = "✕ " + (data.detail || "Failed to save title settings");
         }
       } catch (err) {
-        fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
+        fb.className = "p-2.5 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
         fb.textContent = "✕ Network error: " + err;
       } finally {
         if (saveBtn) saveBtn.disabled = false;
       }
-    }
-
-    async function resetToBuiltin() {
-      await saveUniversalAI('builtin');
     }
 
     function updateAISummaryBadges(provider, activeLabel, isConfigured) {
@@ -1641,31 +1505,19 @@
       const sideBadge = document.getElementById('sidebar-gemini-badge');
       const drawerStatus = document.getElementById('drawer-gemini-status');
 
-      if (topLabel) topLabel.textContent = activeLabel || (provider === 'ollama' ? "Local Model" : "Gemini AI");
+      const conciseLabel = provider === 'builtin' ? 'Title settings' : (activeLabel || 'Title endpoint');
+      if (topLabel) topLabel.textContent = conciseLabel;
       if (sideBadge) {
-        if (provider === 'ollama') {
-          sideBadge.textContent = "LOCAL";
-          sideBadge.className = "text-[9px] font-mono text-emerald-400 uppercase font-semibold";
-        } else if (provider === 'gemini') {
-          sideBadge.textContent = isConfigured ? "GEMINI" : "KEY";
-          sideBadge.className = isConfigured ? "text-[9px] font-mono text-indigo-400 uppercase font-semibold" : "text-[9px] font-mono text-neutral-500 uppercase font-semibold";
-        } else if (provider === 'openai_compat') {
-          sideBadge.textContent = "API";
-          sideBadge.className = "text-[9px] font-mono text-sky-400 uppercase font-semibold";
-        } else {
-          sideBadge.textContent = "OFFLINE";
-          sideBadge.className = "text-[9px] font-mono text-neutral-400 uppercase font-semibold";
-        }
+        sideBadge.textContent = provider === 'builtin' ? 'OFF' : (provider === 'ollama' ? 'LOCAL' : (isConfigured ? 'LINK' : 'OFF'));
+        sideBadge.className = (provider !== 'builtin' && isConfigured)
+          ? "text-[9px] font-mono text-emerald-400 uppercase font-semibold"
+          : "text-[9px] font-mono text-neutral-500 uppercase font-semibold";
       }
       if (topBtn) {
-        if (provider === 'ollama' || isConfigured) {
-          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 transition cursor-pointer";
-        } else {
-          topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 transition cursor-pointer";
-        }
+        topBtn.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#121216] hover:bg-neutral-800 border border-white/10 text-neutral-300 hover:text-white transition cursor-pointer";
       }
       if (drawerStatus) {
-        drawerStatus.innerHTML = `<span class="text-white font-semibold">${escapeHtml(activeLabel || provider)}</span>`;
+        drawerStatus.innerHTML = `<span class="text-white font-semibold">${escapeHtml(provider === 'builtin' ? 'Transcript fallback' : (activeLabel || provider))}</span>`;
       }
     }
 
@@ -1678,17 +1530,17 @@
         const data = await res.json();
         
         if (settingsRevision !== revision) return;
-        currentAIProvider = data.provider || 'ollama';
+        currentAIProvider = data.provider || 'builtin';
         hasSavedAISecret = Boolean(data.has_saved_secret);
 
         const inp = document.getElementById('modal-input-universal-link');
         if (inp) {
           if (hasSavedAISecret) {
             inp.value = '';
-            inp.placeholder = `Saved: ${data.masked_link || '••••••••'} (paste new key to replace)`;
+            inp.placeholder = `Saved: ${data.masked_link || '••••••••'} (click × to clear)`;
           } else {
             inp.value = data.provider === 'builtin' ? '' : data.masked_link || '';
-            inp.placeholder = 'Paste an API key or local endpoint';
+            inp.placeholder = 'https://... or API key (optional)';
           }
         }
 
@@ -1697,14 +1549,17 @@
           renderDetectionUI({...data.detection, model: saved[data.provider] || data.detection.model});
         } else if (data.masked_link) {
           runClientAIDetection(data.masked_link);
+        } else {
+          pendingProvider(false);
         }
 
         const label = (currentAIProvider === 'gemini')
-          ? (data.gemini_has_key ? `Gemini (${(data.gemini_model || '').replace('gemini-', '')})` : "Add Gemini Key")
-          : (currentAIProvider === 'ollama' ? `Local (${data.local_model || 'gemma2:9b'})` : (currentAIProvider === 'openai_compat' ? `AI (${data.model || 'API'})` : "Built-in Offline"));
+          ? (data.gemini_has_key ? `Gemini (${(data.gemini_model || '').replace('gemini-', '')})` : "Title settings")
+          : (currentAIProvider === 'ollama' ? `Local (${data.local_model || 'gemma2:9b'})` : (currentAIProvider === 'openai_compat' ? `Endpoint (${data.model || 'API'})` : "Title settings"));
         
         updateAISummaryBadges(currentAIProvider, label, hasSavedAISecret || data.gemini_has_key || (data.masked_link && data.masked_link.length > 5));
       } catch (err) {
+        pendingProvider(false);
         if (settingsRevision === revision) reportError(err);
       }
     }
