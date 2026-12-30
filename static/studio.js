@@ -1955,6 +1955,21 @@
         m.querySelector('button')?.focus();
       }
       loadTrashItems();
+      loadTrashStorageStats();
+    }
+
+    async function loadTrashStorageStats() {
+      const note = document.getElementById('trash-storage-note');
+      if (!note) return;
+      try {
+        const res = await fetch('/api/storage/stats');
+        if (!res.ok) return;
+        const data = await res.json();
+        const st = data.stats;
+        if (st) {
+          note.textContent = `Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
+        }
+      } catch (err) {}
     }
 
     function closeTrashModal() {
