@@ -6,13 +6,6 @@
     let isLooping = false;
     let allClipsData = [];
     let allCreatorsData = [];
-    let activeWatcherTarget = '';
-    let activeWatcherPlatform = 'twitch';
-    let manualClipInterval = null;
-    let subtitleLoadSeq = 0;
-    let modalSubtitleSeq = 0;
-    let lastModalTrigger = null;
-    let activeYouTubeEmbedId = null;
 
     function initChart() {
       const canvas = document.getElementById('chatChart');
@@ -80,108 +73,59 @@
     }
 
     // View Routing: 'HOME' | 'STREAMER' | 'ALL'
-    function switchView(viewName, creatorData = null, skipSelect = false) {
+    function switchView(viewName, creatorData = null) {
       if (currentView === 'STREAMER' && viewName !== 'STREAMER') {
         document.getElementById('stream-frame').removeAttribute('src');
         document.getElementById('clip-player').pause();
-        activeYouTubeEmbedId = null;
       }
       currentView = viewName;
       if (viewName !== 'STREAMER') {
         const zone = document.getElementById(viewName === 'ALL' ? 'all-drop-zone' : 'drop-zone');
-        const optionsDrawer = document.getElementById('options-drawer');
-        const jobsBar = document.getElementById('active-jobs-bar');
-        if (zone && optionsDrawer) zone.append(optionsDrawer);
-        if (zone && jobsBar) {
-          const anchor = (viewName === 'HOME' && zone.parentElement && zone.parentElement.className.includes('p-[1px]'))
-            ? zone.parentElement
-            : zone;
-          anchor.parentElement.insertBefore(jobsBar, anchor.nextSibling);
-          jobsBar.classList.toggle('mt-4', viewName === 'HOME');
-        }
+        zone.append(document.getElementById('options-drawer'));
+        zone.parentElement.insertBefore(document.getElementById('active-jobs-bar'), zone.nextSibling);
       }
       if (viewName === 'HOME') activeCreator = null;
       lastCreators = '';
-      lastClipsSignature = '';
       const homeView = document.getElementById('view-home');
       const streamerView = document.getElementById('view-streamer');
       const homeBtn = document.getElementById('nav-btn-home');
       const allBtn = document.getElementById('nav-btn-all');
 
-      const homeActiveClass = "w-full bg-white text-black font-bold px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer shadow-sm";
-      const homeInactiveClass = "w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10";
-      const allActiveClass = "w-full bg-white text-black font-bold px-4 py-2 rounded-xl flex items-center justify-between text-xs tracking-tight transition cursor-pointer shadow-sm";
-      const allInactiveClass = "w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10";
+      const activeBtnClass = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer";
+      const inactiveBtnClass = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10";
 
       if (viewName === 'HOME') {
         homeView.classList.remove('hidden');
         streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = homeActiveClass;
-        allBtn.className = allInactiveClass;
+        homeBtn.className = activeBtnClass;
+        allBtn.className = inactiveBtnClass;
       } else if (viewName === 'STREAMER') {
         homeView.classList.add('hidden');
         streamerView.classList.remove('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = homeInactiveClass;
-        allBtn.className = allInactiveClass;
+        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
+        allBtn.className = inactiveBtnClass;
 
         if (creatorData) {
-          setupStreamerProfile(creatorData, skipSelect);
+          setupStreamerProfile(creatorData);
         }
         if (!chartInstance) initChart();
-        requestAnimationFrame(() => chartInstance?.resize());
       } else if (viewName === 'ALL') {
         homeView.classList.add('hidden');
-        streamerView.classList.add('hidden');
+        streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
         const allVideosView = document.getElementById('view-all-videos');
         if (allVideosView) allVideosView.classList.remove('hidden');
 
-        homeBtn.className = homeInactiveClass;
-        allBtn.className = allActiveClass;
+        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
+        allBtn.className = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)]";
         activeCreator = 'ALL';
         renderAllVideosView();
       }
     }
 
-    function extractCreatorDisplay(target) {
-      const clean = (target || '').trim();
-      const lower = clean.toLowerCase();
-      if (lower.includes('youtube.com') || lower.includes('youtu.be')) {
-        const m1 = clean.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
-        const m2 = clean.match(/(?:youtu\.be\/|\/live\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
-        if (m1) return { name: `youtube_${m1[1]}`, platform: 'youtube' };
-        if (m2) return { name: `youtube_${m2[1]}`, platform: 'youtube' };
-        const parts = clean.split('?')[0].split('/').filter(Boolean);
-        const tail = (parts[parts.length - 1] === 'live' && parts.length >= 2) ? parts[parts.length - 2] : (parts[parts.length - 1] || 'YouTube');
-        return { name: tail.replace(/^@/, '') || 'YouTube', platform: 'youtube' };
-      }
-      if (lower.includes('kick.com')) {
-        const tail = clean.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
-        return { name: tail || 'Kick', platform: 'kick' };
-      }
-      const tail = clean.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
-      return { name: tail || 'Streamer', platform: 'twitch' };
-    }
-
-    function resolveCreatorMatch(target) {
-      const t = (target || '').trim();
-      const lower = t.toLowerCase();
-      const parsed = extractCreatorDisplay(t);
-      let matched = allCreatorsData.find(c =>
-        (c.handle || '').toLowerCase() === lower ||
-        c.name.toLowerCase() === lower ||
-        extractCreatorDisplay(c.handle || c.name).name.toLowerCase() === parsed.name.toLowerCase()
-      );
-      if (!matched) {
-        matched = { name: parsed.name, handle: t, platform: parsed.platform, avatar: `/static/avatars/default.svg` };
-      }
-      return matched;
-    }
-
-    function setupStreamerProfile(c, skipSelect = false) {
+    function setupStreamerProfile(c) {
+      if (activeCreator !== c.name) resetPreview();
       activeCreator = c.name;
-      activeWatcherTarget = c.handle || c.name;
-      activeWatcherPlatform = c.platform || 'twitch';
-      activeYouTubeEmbedId = null;
+      document.getElementById('btn-streamer-start').disabled = c.platform === 'upload';
 
       document.getElementById('streamer-name-header').textContent = c.name;
       const liveBadge = document.getElementById('streamer-live-badge');
@@ -194,181 +138,82 @@
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
 
-      updatePlayerEmbed(c.platform === 'upload' ? '' : (c.handle || c.name), c.platform);
+      const target = c.youtube_video_id ? 'https://youtu.be/' + c.youtube_video_id : c.handle || c.name;
+      updatePlayerEmbed(c.platform === 'upload' ? '' : target);
       renderClipsList();
 
-      if (!skipSelect) {
-        // Immediately connect live chat velocity monitoring to this creator
-        fetch('/api/creators/select', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: c.name, handle: c.handle || '', platform: c.platform || '' })
-        }).then(() => pollStatus()).catch(e => console.error(e));
-      }
+      postAction('/api/creators/select', { name: c.name }).then(pollStatus).catch(reportError);
     }
 
-    // Home Card Action: Paste link and Click Make Clips -> Redirects to Streamer Profile & Starts
-    async function makeClipsFromHome() {
-      const link = document.getElementById('home-input-link').value.trim();
-      const creatorDropdown = document.getElementById('home-select-creator').value;
-
-      let target = link || creatorDropdown;
-      if (!target) {
-        showToast("Please paste a Twitch, YouTube or Kick link, or select a creator.", "warning");
-        return;
-      }
-
-      const matchedCreator = resolveCreatorMatch(target);
-
-      // 1. Redirect to Streamer View (skip parallel select call to avoid racing /api/start)
-      switchView('STREAMER', matchedCreator, true);
-
-      // 2. Start Watching automatically (embed already updated by switchView)
-      startStreamerWatcher(target, true);
+    function reportError(error) {
+      showToast(error.message || 'Studio request failed.', 'error');
     }
 
-    async function startStreamerWatcher(targetOverride = null, skipEmbed = false) {
-      const target = targetOverride || activeWatcherTarget;
-      if (!target) return;
-
-      const minMsgs = parseInt(document.getElementById('home-opt-min').value, 10) || 5;
-      const quality = document.getElementById('home-opt-quality').value || "720p60,720p,best";
-      const model = document.getElementById('home-opt-model').value || "tiny";
-      const layout = document.getElementById('home-opt-layout')?.value || "blur";
-
-      if (!skipEmbed) {
-        updatePlayerEmbed(target, activeWatcherPlatform);
+    async function postAction(url, body) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const result = await response.json();
+      if (!response.ok || result.status === 'error') {
+        const detail = Array.isArray(result.detail) ? result.detail[0]?.msg : result.detail;
+        throw new Error(detail || result.message || 'Studio request failed.');
       }
+      return result;
+    }
 
+    function startFromForm(view) {
+      const target = document.getElementById(view + '-input-link').value.trim()
+        || document.getElementById(view + '-select-creator').value;
+      if (!target) return showToast('Enter a stream link or choose a saved creator.', 'warning');
+      return startStreamerWatcher(target);
+    }
+
+    let starting = false;
+    async function startStreamerWatcher(target = activeCreator) {
+      if (starting) return;
+      const minimum = document.getElementById('home-opt-min');
+      if (!minimum.checkValidity() || !minimum.value) {
+        document.getElementById('options-drawer').classList.remove('hidden');
+        minimum.reportValidity();
+        return showToast('Minimum chat count must be an integer between 1 and 100.', 'warning');
+      }
+      starting = true;
+      const buttons = document.querySelectorAll('[data-start]');
+      buttons.forEach(button => button.disabled = true);
+      const origin = currentView;
+      const previous = activeCreator;
       try {
-        const res = await fetch('/api/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            target: target,
-            min_messages: minMsgs,
-            quality: quality,
-            whisper_model: model,
-            layout: layout
-          })
+        const result = await postAction('/api/start', {
+          target,
+          min_messages: minimum.valueAsNumber,
+          quality: document.getElementById('home-opt-quality').value,
+          whisper_model: document.getElementById('home-opt-model').value,
+          layout: document.getElementById('home-opt-layout').value
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showToast(data.detail || "Could not start stream monitor.", "error");
-        } else if (data.message && data.message.toLowerCase().includes("offline")) {
-          showToast(data.message, "warning");
-        }
+        if (currentView === origin && activeCreator === previous) switchView('STREAMER', result.creator);
+        showToast(result.message, 'info');
         pollStatus();
-      } catch (err) {
-        showToast("Error starting watcher: " + err, "error");
+      } catch (error) {
+        reportError(error);
+      } finally {
+        starting = false;
+        buttons.forEach(button => button.disabled = false);
       }
     }
 
-    async function stopWatcher(targetOverride = null) {
-      const target = targetOverride || activeCreator;
+    async function recordingAction(path, button) {
+      if (button.disabled) return;
+      button.disabled = true;
       try {
-        const res = await fetch('/api/stop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ target: target })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showToast(data.detail || "Could not stop monitor.", "error");
-        }
-        pollStatus();
-      } catch (err) {
-        showToast("Error stopping watcher: " + err, "error");
-      }
-    }
-
-    // Manual Clipping Action: Works with 12s wait buffer feedback
-    async function triggerManualClip() {
-      const btn = document.getElementById('btn-manual-clip-streamer');
-      const label = document.getElementById('label-clip-button');
-      if (btn && btn.disabled) return;
-      if (manualClipInterval) {
-        clearInterval(manualClipInterval);
-        manualClipInterval = null;
-      }
-
-      try {
-        if (btn) btn.disabled = true;
-        label.textContent = "Requesting Clip...";
-        const res = await fetch('/api/clip-now', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ target: activeCreator })
-        });
-        const data = await res.json().catch(() => ({}));
-
-        if (!res.ok) {
-          showToast(data.detail || "Manual clip failed.", "error");
-          if (btn) btn.disabled = false;
-          label.textContent = "Cut Clip (30s)";
-          return;
-        }
-
-        // Live countdown visual feedback for 12 seconds buffer
-        let countdown = 12;
-        btn.classList.add('animate-pulse');
-        manualClipInterval = setInterval(() => {
-          countdown--;
-          if (countdown > 0) {
-            label.textContent = `Rendering 9:16 (${countdown}s buffer)...`;
-          } else {
-            clearInterval(manualClipInterval);
-            manualClipInterval = null;
-            btn.classList.remove('animate-pulse');
-            if (btn) btn.disabled = false;
-            label.textContent = "Clip Ready!";
-            setTimeout(() => {
-              label.textContent = "Cut Clip (30s)";
-            }, 3000);
-            pollStatus();
-          }
-        }, 1000);
-
-      } catch (err) {
-        showToast("Error triggering manual clip: " + err, "error");
-        if (btn) btn.disabled = false;
-        label.textContent = "Cut Clip (30s)";
-      }
-    }
-
-    // Custom Range Recording Action (Point A to Point B)
-    async function toggleCustomRecording() {
-      const curCreatorObj = allCreatorsData.find(c => c.name.toLowerCase() === (activeCreator || '').toLowerCase());
-      const isCustomRecActive = curCreatorObj ? curCreatorObj.is_custom_recording : false;
-
-      if (!isCustomRecActive) {
-        try {
-          const res = await fetch('/api/custom-record/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ target: activeCreator })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) showToast(data.detail || "Could not start custom recording.", "error");
-          else showToast(data.message || "Custom recording started.", "info");
-          pollStatus();
-        } catch (err) {
-          showToast("Start custom rec error: " + err, "error");
-        }
-      } else {
-        try {
-          const res = await fetch('/api/custom-record/stop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ target: activeCreator })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) showToast(data.detail || "Could not save custom recording.", "error");
-          else showToast(data.message || "Custom recording queued!", "success");
-          pollStatus();
-        } catch (err) {
-          showToast("Stop custom rec error: " + err, "error");
-        }
+        const result = await postAction('/api/' + path, {target: activeCreator});
+        showToast(result.message, 'info');
+        await pollStatus();
+      } catch (error) {
+        reportError(error);
+      } finally {
+        button.disabled = false;
       }
     }
 
@@ -381,19 +226,13 @@
     }
 
     async function uploadVideoFile(file) {
-      const extMatch = (file.name || '').toLowerCase().match(/\.[a-z0-9]+$/);
-      const allowedExt = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v']);
       if (!file.size || file.size > 250 * 1024 * 1024) {
         showToast("Choose a non-empty video up to 250 MB.", "warning");
         return;
       }
-      if (extMatch && !allowedExt.has(extMatch[0])) {
-        showToast(`Unsupported video type '${extMatch[0]}'. Use MP4, MOV, MKV, WEBM, AVI, or M4V.`, "warning");
-        return;
-      }
       const selectId = currentView === 'ALL' ? 'all-select-creator' : 'home-select-creator';
       const selected = document.getElementById(selectId).value;
-      const creator = allCreatorsData.find(c => (c.handle || c.name) === selected)?.name || 'uploads';
+      const creator = selected || 'uploads';
       const model = document.getElementById('home-opt-model').value || "tiny";
       const layout = document.getElementById('home-opt-layout')?.value || "blur";
       
@@ -402,6 +241,8 @@
       formData.append("creator", creator);
       formData.append("whisper_model", model);
       formData.append("layout", layout);
+      formData.append("highlight", document.getElementById('audio-highlight').checked);
+      formData.append("face_crop", document.getElementById('face-crop').checked);
 
       showToast(`Uploading '${file.name}' to '${creator}' for 9:16 vertical conversion...`, "info");
 
@@ -425,28 +266,16 @@
 
     // Drag and Drop handling on Home Card
     for (const dropZone of document.querySelectorAll('#drop-zone, #all-drop-zone')) {
-      let dragDepth = 0;
-      dropZone.addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        dragDepth++;
-        dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
+      ['dragenter', 'dragover'].forEach(name => {
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
       });
-      dropZone.addEventListener('dragover', (e) => {
-        e.preventDefault();
-      });
-      dropZone.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        dragDepth = Math.max(0, dragDepth - 1);
-        if (dragDepth === 0) {
-          dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
-        }
+      ['dragleave', 'drop'].forEach(name => {
+        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
       });
       dropZone.addEventListener('drop', (e) => {
-        e.preventDefault();
-        dragDepth = 0;
-        dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
-        const files = e.dataTransfer?.files;
-        if (files && files.length > 0) uploadVideoFile(files[0]);
+        const dt = e.dataTransfer;
+        const files = dt.files;
+        if (files.length > 0) uploadVideoFile(files[0]);
       });
     }
 
@@ -533,7 +362,7 @@
       document.getElementById('stat-recording').textContent = data.recording_count !== undefined ? data.recording_count : (data.is_running ? "1" : "0");
       document.getElementById('stat-clips-today').textContent = allClipsData.length;
       document.getElementById('home-creator-count').textContent = allCreatorsData.length;
-      document.getElementById('all-videos-count-badge').textContent = allClipsData.length;
+      document.getElementById('all-videos-count-badge').textContent = allSessionsData.length;
       const trashBadge = document.getElementById('trash-count-badge');
       if (trashBadge && data.trash_count !== undefined) {
         trashBadge.textContent = data.trash_count;
@@ -541,11 +370,7 @@
 
       // Gemini & Local AI Indicator update
       if (data.ai_active_label) {
-        updateAISummaryBadges(
-          data.ai_provider,
-          data.ai_active_label,
-          Boolean(data.gemini_configured || (data.ai_provider && data.ai_provider !== 'builtin'))
-        );
+        updateAISummaryBadges(data.ai_provider, data.ai_active_label, data.gemini_configured);
       }
 
       // Background Job Queue Progress Bar
@@ -560,18 +385,29 @@
       const liveDot = document.getElementById('player-live-dot');
 
       const curCreatorObj = allCreatorsData.find(c => c.name.toLowerCase() === (activeCreator || '').toLowerCase());
-      const isCurRecording = curCreatorObj ? curCreatorObj.is_recording : data.is_running;
+      const isCurRecording = Boolean(curCreatorObj?.is_recording);
+      const elapsed = curCreatorObj?.elapsed_seconds || 0;
+      for (const id of ['btn-custom-rec-start', 'btn-manual-clip-streamer']) {
+        document.getElementById(id).disabled = !isCurRecording;
+      }
+      if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
-      if (isCurRecording) {
+      if (curCreatorObj?.reconnecting) {
+        streamerPill.textContent = 'Reconnecting…';
+        btnStart.classList.add('hidden');
+        btnStop.classList.remove('hidden');
+        timer.textContent = '—';
+        liveDot.className = 'hidden';
+      } else if (isCurRecording) {
         streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-red-950/80 text-red-200 border border-red-800 shadow-sm";
         streamerPill.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span><span class="font-bold">RECORDING #${escapeHtml(activeCreator)}</span>`;
         btnStart.classList.add('hidden');
         btnStop.classList.remove('hidden');
         liveDot.className = "w-2 h-2 rounded-full bg-red-500 animate-pulse";
 
-        const hrs = String(Math.floor(data.elapsed_seconds / 3600)).padStart(2, '0');
-        const mins = String(Math.floor((data.elapsed_seconds % 3600) / 60)).padStart(2, '0');
-        const secs = String(data.elapsed_seconds % 60).padStart(2, '0');
+        const hrs = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+        const mins = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+        const secs = String(elapsed % 60).padStart(2, '0');
         timer.textContent = `${hrs}:${mins}:${secs}`;
       } else {
         streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-neutral-900 text-neutral-400 border border-neutral-800";
@@ -587,17 +423,6 @@
       if (liveBadge) {
         if (curCreatorObj && curCreatorObj.is_live) liveBadge.classList.remove('hidden');
         else liveBadge.classList.add('hidden');
-      }
-
-      // Activate YouTube live embed automatically once @Channel/live resolves to a broadcast ID
-      if (
-        currentView === 'STREAMER'
-        && data.platform === 'youtube'
-        && data.youtube_video_id
-        && (data.target_name || '').toLowerCase() === (activeCreator || '').toLowerCase()
-        && activeYouTubeEmbedId !== data.youtube_video_id
-      ) {
-        updatePlayerEmbed(`https://www.youtube.com/watch?v=${data.youtube_video_id}`, 'youtube');
       }
 
       // Update Custom Range Recording button state
@@ -621,9 +446,9 @@
       }
 
       // 3. Chart update
-      if (!chartInstance) initChart();
-      if (chartInstance) {
-        if (data.bucket_history && data.bucket_history.length > 0) {
+      if (data.bucket_history?.length && data.active_creator === activeCreator) {
+        if (!chartInstance) initChart();
+        if (chartInstance) {
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
           chartInstance.data.datasets[0].data = data.bucket_history.map(b => b.count);
           chartInstance.data.datasets[0].backgroundColor = data.bucket_history.map(b => 
@@ -631,13 +456,8 @@
           );
           chartInstance.data.datasets[1].data = data.bucket_history.map(b => b.median);
           chartInstance.data.datasets[2].data = data.bucket_history.map(b => b.threshold);
-        } else {
-          chartInstance.data.labels = [];
-          chartInstance.data.datasets[0].data = [];
-          chartInstance.data.datasets[1].data = [];
-          chartInstance.data.datasets[2].data = [];
+          chartInstance.update();
         }
-        chartInstance.update();
       }
 
       // Live Chat Badge update
@@ -648,16 +468,13 @@
         liveChan.textContent = `${plat}: #${target}`;
       }
 
-      // 4. Log Box (only re-render on change; preserve manual scroll up)
+      // 4. Log Box
       const logBox = document.getElementById('log-box');
-      if (logBox && data.logs && data.logs.length > 0) {
-        const logsSig = JSON.stringify(data.logs);
-        if (logBox.dataset.sig !== logsSig) {
-          const nearBottom = (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight) < 28;
-          logBox.dataset.sig = logsSig;
-          logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
-          if (nearBottom) logBox.scrollTop = logBox.scrollHeight;
-        }
+      if (data.logs && logBox.dataset.signature !== JSON.stringify(data.logs)) {
+        logBox.dataset.signature = JSON.stringify(data.logs);
+        const stickToEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
+        logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
+        if (stickToEnd) logBox.scrollTop = logBox.scrollHeight;
       }
 
       // 5. Sidebar creators list
@@ -690,46 +507,44 @@
           : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
 
         return `
-          <div class="flex items-center justify-between px-2 py-1.5 rounded-xl text-sm font-medium transition group ${activeClass}">
-            <button type="button" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
-              class="flex-1 flex items-center justify-between gap-2 overflow-hidden text-left cursor-pointer bg-transparent border-0 p-0.5">
-              <span class="flex items-center gap-2.5 overflow-hidden">
-                <span class="relative shrink-0">
-                  <img src="${escapeHtml(c.avatar)}" alt="${escapeHtml(c.name)} avatar" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
-                    class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
-                  ${c.is_recording ? `
-                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
-                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full"></span>
-                  ` : (c.is_live ? `
-                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full animate-ping"></span>
-                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full"></span>
-                  ` : '')}
-                </span>
-                <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
-              </span>
-              <span class="flex items-center gap-1.5 shrink-0">
-                ${c.is_custom_recording ? `
-                  <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
-                    REC-SEG
-                  </span>
-                ` : ''}
+          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
+            class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
+            <div class="flex items-center gap-2.5 overflow-hidden">
+              <div class="relative shrink-0">
+                <img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
+                  class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
                 ${c.is_recording ? `
-                  <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording &amp; clipping in progress">
-                    REC
-                  </span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full"></span>
                 ` : (c.is_live ? `
-                  <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
-                    LIVE
-                  </span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full animate-ping"></span>
+                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full"></span>
                 ` : '')}
-                ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
-              </span>
-            </button>
-            <button type="button" aria-label="Remove ${escapeHtml(c.name)}" onclick="removeCreator(${handlerArgument(c.name)})"
-              title="Remove creator"
-              class="opacity-0 group-hover:opacity-100 ml-1 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer shrink-0">
-              <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-            </button>
+              </div>
+              <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${c.is_custom_recording ? `
+                <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
+                  REC-SEG
+                </span>
+              ` : ''}
+              ${c.is_recording ? `
+                <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording & clipping in progress">
+                  REC
+                </span>
+              ` : (c.is_live ? `
+                <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
+                  LIVE
+                </span>
+              ` : '')}
+              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
+              <button onclick="event.stopPropagation(); removeCreator(${handlerArgument(c.name)})"
+                title="Remove creator"
+                class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+              </button>
+            </div>
           </div>
         `;
       }).join('');
@@ -744,7 +559,7 @@
         select.dataset.version = version;
         const cur = select.value;
         select.innerHTML = `<option value="">Select creator</option>` + creators.map(c => `
-          <option value="${escapeHtml(c.handle || c.name)}" ${cur === (c.handle || c.name) ? 'selected' : ''}>
+          <option value="${escapeHtml(c.name)}" ${cur === c.name ? 'selected' : ''}>
             ${c.is_live ? '[LIVE] ' : ''}${escapeHtml(c.name)} (${escapeHtml((c.platform || 'Twitch').toUpperCase())})
           </option>
         `).join('');
@@ -758,7 +573,6 @@
       }
     }
 
-    let lastClipsSignature = '';
     function renderClipsList() {
       const clipsList = document.getElementById('clips-list');
       const countBadge = document.getElementById('filtered-count-badge');
@@ -766,13 +580,9 @@
 
       const filtered = (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer.toLowerCase() === activeCreator.toLowerCase());
+        : allClipsData.filter(c => c.streamer === activeCreator);
 
       if (countBadge) countBadge.textContent = filtered.length;
-
-      const sig = JSON.stringify([activeCreator, selectedClip, filtered.map(c => [c.url, c.headline, c.has_srt, c.size_mb])]);
-      if (sig === lastClipsSignature) return;
-      lastClipsSignature = sig;
 
       if (filtered.length === 0) {
         clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${escapeHtml(activeCreator || 'this creator')}.</div>`;
@@ -780,15 +590,14 @@
       }
 
       clipsList.innerHTML = filtered.map(c => `
-        <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
-          onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
+        <div onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
           class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
           <div class="truncate pr-2">
             <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${escapeHtml(c.name)}</div>
             <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${escapeHtml(c.streamer)} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" aria-label="Delete ${escapeHtml(c.name)}" onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+            <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
             <span class="text-xs text-neutral-500 group-hover:text-white font-mono transition">&rarr;</span>
@@ -798,8 +607,7 @@
     }
 
     async function playClip(videoUrl, srtUrl, clipName, headline = null) {
-      selectedClip = videoUrl;
-      const loadToken = ++subtitleLoadSeq;
+      selectedClip = clipName;
       const player = document.getElementById('clip-player');
       const placeholder = document.getElementById('player-placeholder');
       const badge = document.getElementById('preview-badge');
@@ -812,14 +620,13 @@
       const headerTitle = document.getElementById('clip-header-title');
 
       badge.textContent = clipName;
-      player.src = videoUrl;
       player.loop = isLooping;
       player.classList.remove('hidden');
       placeholder.classList.add('hidden');
       replayBar.classList.remove('hidden');
       actions.classList.remove('hidden');
 
-      const found = allClipsData.find(c => c.url === videoUrl || c.name === clipName);
+      const found = allClipsData.find(c => c.name === clipName || c.url === videoUrl);
       const cleanTitle = clipName.replace(/_\d{8}_\d{6}.*/, '').replace(/clip_\d+_.*/, '').replace(/_/g, ' ').toUpperCase();
       const displayTitle = headline || (found && found.headline) || cleanTitle || "CLIP PREVIEW";
       headerTitle.textContent = displayTitle;
@@ -831,16 +638,11 @@
       if (srtUrl) {
         btnSrt.href = srtUrl;
         btnSrt.classList.remove('hidden');
-        loadSubtitles(srtUrl, loadToken);
+        loadSubtitles(srtUrl, videoUrl);
       } else {
         btnSrt.classList.add('hidden');
-      }
-
-      try {
-        await player.play();
-        document.getElementById('main-play-icon').textContent = "⏸";
-      } catch (err) {
-        document.getElementById('main-play-icon').textContent = "▶";
+        subOverlay.classList.add('hidden');
+        currentParsedSubtitles = [];
       }
 
       player.onloadedmetadata = () => {
@@ -872,6 +674,13 @@
           document.getElementById('main-play-icon').textContent = "↺";
         }
       };
+      player.src = videoUrl;
+      try {
+        await player.play();
+        document.getElementById('main-play-icon').textContent = "⏸";
+      } catch (err) {
+        document.getElementById('main-play-icon').textContent = "▶";
+      }
     }
 
     function togglePlay() {
@@ -893,7 +702,7 @@
 
     function onSeekChange(percent) {
       const player = document.getElementById('clip-player');
-      if (!Number.isFinite(player.duration) || player.duration <= 0) return;
+      if (!player.duration) return;
       player.currentTime = (percent / 100) * player.duration;
     }
 
@@ -902,7 +711,6 @@
       isLooping = !isLooping;
       player.loop = isLooping;
       const btn = document.getElementById('btn-player-loop');
-      if (btn) btn.setAttribute('aria-pressed', String(isLooping));
       if (isLooping) {
         btn.className = "text-white font-bold transition p-1 cursor-pointer scale-110";
       } else {
@@ -913,7 +721,7 @@
     function prevClip() {
       const list = getFilteredClips();
       if (list.length === 0) return;
-      let idx = list.findIndex(c => c.url === selectedClip || c.name === selectedClip);
+      let idx = list.findIndex(c => c.name === selectedClip);
       if (idx <= 0) idx = list.length - 1;
       else idx -= 1;
       const c = list[idx];
@@ -923,7 +731,7 @@
     function nextClip() {
       const list = getFilteredClips();
       if (list.length === 0) return;
-      let idx = list.findIndex(c => c.url === selectedClip || c.name === selectedClip);
+      let idx = list.findIndex(c => c.name === selectedClip);
       if (idx === -1 || idx >= list.length - 1) idx = 0;
       else idx += 1;
       const c = list[idx];
@@ -941,24 +749,22 @@
     function getFilteredClips() {
       return (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer.toLowerCase() === activeCreator.toLowerCase());
+        : allClipsData.filter(c => c.streamer === activeCreator);
     }
 
     function formatSeconds(sec) {
-      if (isNaN(sec) || !Number.isFinite(sec)) return "0:00";
+      if (isNaN(sec)) return "0:00";
       const m = Math.floor(sec / 60);
       const s = Math.floor(sec % 60);
       return `${m}:${String(s).padStart(2, '0')}`;
     }
 
-    async function loadSubtitles(srtUrl, loadToken = subtitleLoadSeq) {
+    async function loadSubtitles(srtUrl, videoUrl) {
       try {
         const res = await fetch(srtUrl);
-        if (!res.ok || loadToken !== subtitleLoadSeq) return;
+        if (!res.ok) return;
         const srtText = await res.text();
-        if (loadToken === subtitleLoadSeq) {
-          currentParsedSubtitles = parseSRT(srtText);
-        }
+        if (document.getElementById('clip-player').getAttribute('src') === videoUrl) currentParsedSubtitles = parseSRT(srtText);
       } catch (err) {
         console.error("Subtitle error:", err);
       }
@@ -971,7 +777,7 @@
       for (const block of blocks) {
         const lines = block.split('\n');
         if (lines.length >= 2) {
-          const timeLine = lines.find(l => l.includes('-->')) || null;
+          const timeLine = lines[1].includes('-->') ? lines[1] : (lines[0].includes('-->') ? lines[0] : null);
           if (!timeLine) continue;
           const [startStr, endStr] = timeLine.split('-->').map(s => s.trim());
           const textLines = lines.slice(lines.indexOf(timeLine) + 1).join(' ').trim();
@@ -989,23 +795,21 @@
     function timeToSeconds(tStr) {
       const m = tStr.match(/(\d+):(\d+):(\d+)[,.](\d+)/);
       if (!m) return null;
-      const ms = parseInt(m[4].padEnd(3, '0').slice(0, 3), 10);
-      return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10) + ms / 1000;
+      return parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseInt(m[3]) + parseInt(m[4]) / 1000;
     }
 
-    function updatePlayerEmbed(target, platformHint = '') {
+    function updatePlayerEmbed(target) {
       const frame = document.getElementById('stream-frame');
       const placeholder = document.getElementById('stream-placeholder');
-      const t = (target || '').trim();
+      const t = target.trim();
       frame.removeAttribute('src');
       frame.classList.add('hidden');
       placeholder.classList.remove('hidden');
-      placeholder.innerHTML = `<p class="text-xs text-neutral-400">Click <strong class="text-white">Start Monitor</strong> above to connect live stream.</p>`;
+      placeholder.textContent = 'Choose a saved clip to preview it.';
       if (!t) return;
 
-      const plat = (platformHint || '').toLowerCase();
-      const isYt = plat === 'youtube' || t.toLowerCase().includes("youtube.com") || t.toLowerCase().includes("youtu.be");
-      const isKick = plat === 'kick' || t.toLowerCase().includes("kick.com");
+      const isYt = t.includes("youtube.com") || t.includes("youtu.be");
+      const isKick = t.includes("kick.com");
 
       if (isYt) {
         let vidId = null;
@@ -1015,19 +819,18 @@
         else if (m2) vidId = m2[1];
 
         if (!vidId) {
-          placeholder.innerHTML = `<p class="text-xs text-neutral-400">Live video preview loads once YouTube broadcast is active, or paste a watch URL.</p>`;
+          placeholder.textContent = 'Paste a YouTube watch link in the studio to preview this live stream.';
           return;
         }
-        activeYouTubeEmbedId = vidId;
-        frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
+        if (vidId) {
+          frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
+        }
       } else if (isKick) {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
-        if (!clean) return;
-        frame.src = `https://player.kick.com/${encodeURIComponent(clean)}`;
+        const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').replace(/[@#]/g, '');
+        frame.src = `https://player.kick.com/${clean}`;
       } else {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
-        if (!clean) return;
-        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean)}&parent=${location.hostname}&muted=true`;
+        const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').replace(/[@#]/g, '');
+        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean.split(/[/?#]/)[0])}&parent=${location.hostname}&muted=true`;
       }
 
       placeholder.classList.add('hidden');
@@ -1046,23 +849,12 @@
 
     // Modal controls for + New Creator
     function openNewCreatorModal() {
-      lastModalTrigger = document.activeElement;
-      const nameEl = document.getElementById('modal-input-name');
-      const handleEl = document.getElementById('modal-input-handle');
-      const platEl = document.getElementById('modal-select-platform');
-      if (nameEl) nameEl.value = '';
-      if (handleEl) handleEl.value = '';
-      if (platEl) platEl.value = 'twitch';
       document.getElementById('modal-new-creator').classList.remove('hidden');
-      if (nameEl) nameEl.focus();
+      document.getElementById('modal-input-name').focus();
     }
 
     function closeNewCreatorModal() {
       document.getElementById('modal-new-creator').classList.add('hidden');
-      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
-        lastModalTrigger.focus();
-        lastModalTrigger = null;
-      }
     }
 
     async function submitNewCreator() {
@@ -1086,7 +878,7 @@
           closeNewCreatorModal();
           showToast(`Added creator '${name}'`, "success");
           pollStatus();
-          onSidebarCreatorClick(name);
+          switchView('STREAMER', {name, handle, platform});
         } else {
           showToast(data.detail || 'Could not add creator', "error");
         }
@@ -1097,78 +889,52 @@
 
     async function removeCreator(name) {
       if (!name) return;
-      allCreatorsData = allCreatorsData.filter(c => c.name.toLowerCase() !== name.toLowerCase());
-      updateSidebarCreators(allCreatorsData);
-      if (activeCreator && activeCreator.toLowerCase() === name.toLowerCase()) {
-        switchView('HOME');
-      }
-
+      if (!confirm(`Remove ${name} from the sidebar? This stops any active recording. Saved clips will stay in the library.`)) return;
       try {
-        const res = await fetch(`/api/creators/${encodeURIComponent(name)}`, {
-          method: 'DELETE'
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          showToast(data.detail || `Could not remove '${name}'.`, "error");
-        }
+        await postAction('/api/creators/remove', {name});
+        if (activeCreator === name) switchView('HOME');
+        showToast('Creator removed. Saved clips are still available.', 'success');
         pollStatus();
-      } catch (err) {
-        showToast("Error removing creator: " + err, "error");
+      } catch (error) { reportError(error); }
+    }
+
+    async function moveToTrash(path, body) {
+      try {
+        const result = await postAction(path, body);
+        showToast(result.message || 'Moved to Trash.', 'success');
         pollStatus();
+        return true;
+      } catch (error) {
+        reportError(error);
+        return false;
       }
     }
 
-    function removeCurrentCreator() {
-      if (activeCreator && activeCreator !== 'ALL') {
-        removeCreator(activeCreator);
+    function deleteSessionVideos(streamer) {
+      if (confirm(`Move all clips for ${streamer} to Trash?`)) {
+        return moveToTrash('/api/videos/delete-session', {streamer});
       }
     }
 
-    async function deleteSessionVideos(streamerName) {
-      if (!streamerName) return;
-      allSessionsData = allSessionsData.filter(s => s.streamer.toLowerCase() !== streamerName.toLowerCase());
-      renderAllVideosView();
-
-      try {
-        const res = await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
-          method: 'DELETE'
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          showToast(data.detail || `Could not delete videos for '${streamerName}'.`, "error");
-        }
-        pollStatus();
-      } catch (err) {
-        showToast("Error deleting video list: " + err, "error");
-        pollStatus();
-      }
+    async function deleteSingleClip(url) {
+      if (!url) return false;
+      const removed = await moveToTrash('/api/clips/delete', {url});
+      const player = document.getElementById('clip-player');
+      if (removed && player.getAttribute('src') === url) resetPreview();
+      return removed;
     }
 
-    async function deleteSingleClip(clipUrl) {
-      if (!clipUrl) return;
-      allClipsData = allClipsData.filter(c => c.url !== clipUrl);
-      allSessionsData.forEach(s => {
-        if (s.clips) {
-          s.clips = s.clips.filter(c => c.url !== clipUrl);
-          s.clip_count = s.clips.length;
-        }
-      });
-      renderClipsList();
-      renderAllVideosView();
-
-      try {
-        const res = await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
-          method: 'DELETE'
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          showToast(data.detail || "Could not delete clip.", "error");
-        }
-        pollStatus();
-      } catch (err) {
-        showToast("Error deleting clip: " + err, "error");
-        pollStatus();
+    function resetPreview() {
+      selectedClip = null;
+      const player = document.getElementById('clip-player');
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      for (const id of ['clip-player', 'clip-actions', 'clip-header-badge', 'sub-overlay', 'replay-controls']) {
+        document.getElementById(id).classList.add('hidden');
       }
+      document.getElementById('player-placeholder').classList.remove('hidden');
+      document.getElementById('preview-badge').textContent = 'Select a clip';
     }
 
     // Encode data as a JS string literal before embedding it in an HTML attribute.
@@ -1191,7 +957,16 @@
     let modalParsedSubs = [];
     let modalLooping = false;
 
+    const previews = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const video = entry.target;
+        video.src = video.dataset.src;
+        previews.unobserve(video);
+      }
+    }, {rootMargin: '250px'});
     function renderAllVideosView() {
+      previews.disconnect();
       const container = document.getElementById('all-sessions-container');
       if (!container) return;
 
@@ -1205,29 +980,22 @@
         return;
       }
 
-      container.innerHTML = allSessionsData.map(session => {
-        const firstClip = (session.clips && session.clips[0]) ? session.clips[0] : null;
-        const previewUrl = session.recording_url || (firstClip ? firstClip.url : '');
-        const previewSrt = session.recording_url ? '' : (firstClip ? (firstClip.srt_url || '') : '');
-        const previewDur = session.recording_url ? (session.duration || '—') : (firstClip ? (firstClip.duration_str || '—') : '—');
-        const updatedStr = firstClip && firstClip.modified ? new Date(firstClip.modified * 1000).toLocaleDateString() : '—';
-        return `
+      container.innerHTML = allSessionsData.map(session => `
         <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
           
           <!-- Session Header Card (Cinematic Studio Header) -->
           <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
-              <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
-                   class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
-                   onclick="if(${handlerArgument(previewUrl)}) openReviewModal(${handlerArgument(previewUrl)}, ${handlerArgument(previewSrt)}, ${handlerArgument(session.title)})">
-                <img src="${escapeHtml(session.thumb)}" alt="${escapeHtml(session.title)} thumbnail" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+              <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
+                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0]?.url || '')}, ${handlerArgument(session.recording_url ? '' : session.clips[0]?.srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0]?.headline || session.title)})">
+                <img loading="lazy" decoding="async" src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
                   </span>
                 ` : ''}
                 <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
-                  ${escapeHtml(previewDur)}
+                  ${session.recording_url ? session.duration : session.clips[0]?.duration_str || 'Finalizing'}
                 </span>
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
                   ▶ Review
@@ -1243,7 +1011,7 @@
                   <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
                 <p class="text-xs text-neutral-400 font-medium truncate mt-1">
-                  ${escapeHtml(session.category)} &bull; ${session.clip_count} clips &bull; Updated ${updatedStr}
+                  ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; ${session.clips.length ? 'Updated ' + new Date(session.clips[0].modified * 1000).toLocaleDateString() : 'Recording'}
                 </p>
               </div>
             </div>
@@ -1251,7 +1019,7 @@
             <!-- Header Action Icons -->
             <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
               ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-neutral-300">Download recording</a>` : ''}
-              <button type="button" aria-label="Delete session videos for ${escapeHtml(session.streamer)}" onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
+              <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -1259,18 +1027,17 @@
 
           <!-- Horizontal Grid of 9:16 Shorts Cards (Cinematic Studio Cards) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-            ${(session.clips || []).map(c => `
-              <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
-                onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
+            ${session.clips.map(c => `
+              <div onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
                 class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
-                <video src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
+                <video data-src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
                   <span class="bg-black/90 text-white border border-white/20 font-bold text-[10px] px-2 py-0.5 rounded-md shadow-md font-mono">
-                    ${escapeHtml(c.duration_str || '0:30')}
+                    ${c.duration_str}
                   </span>
                 </div>
 
@@ -1289,7 +1056,7 @@
                 </div>
 
                 <!-- Hover Delete Single Video Button -->
-                <button type="button" aria-label="Delete clip ${escapeHtml(c.name)}" onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
+                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
 
@@ -1298,33 +1065,16 @@
           </div>
 
         </div>
-      `;
-      }).join('');
-    }
-
-    async function makeClipsFromAllVideos() {
-      const link = document.getElementById('all-input-link').value.trim();
-      const creatorDropdown = document.getElementById('all-select-creator').value;
-      const target = link || creatorDropdown;
-
-      if (!target) {
-        showToast("Paste a stream link or select a creator.", "warning");
-        return;
-      }
-
-      const matchedCreator = resolveCreatorMatch(target);
-      switchView('STREAMER', matchedCreator, true);
-      startStreamerWatcher(target, true);
+        </div>
+      `).join('');
+      container.querySelectorAll('video[data-src]').forEach(video => previews.observe(video));
     }
 
     // Modal Review Controls
     let currentModalVideoUrl = '';
 
     async function openReviewModal(videoUrl, srtUrl, headline) {
-      if (!videoUrl) return;
-      lastModalTrigger = document.activeElement;
       currentModalVideoUrl = videoUrl;
-      const isFullRecording = videoUrl.startsWith('/rec/');
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
       const title = document.getElementById('modal-review-title');
@@ -1332,40 +1082,29 @@
       const subOverlay = document.getElementById('modal-sub-overlay');
       const dlVideo = document.getElementById('btn-modal-dl-video');
       const dlSrt = document.getElementById('btn-modal-dl-srt');
-      const burnBtn = document.getElementById('btn-modal-burn-export');
-      const trimCard = document.getElementById('trim-start-sec')?.closest('.p-2\\.5');
-      const delBtn = modal?.querySelector('button[onclick="deleteModalClip()"]');
 
-      title.textContent = headline || "Clip Review";
+      if (!videoUrl) return showToast("Recording is still being finalized.", "warning");
+      const recording = videoUrl.startsWith('/rec/');
+      modal.classList.toggle('recording-preview', recording);
+      modalParsedSubs = [];
+      subOverlay.classList.add('hidden');
+      document.getElementById('clip-title-input').value = headline || '';
+      title.textContent = headline || 'Clip review';
       headerTitle.textContent = headline || "CLIP PREVIEW";
       dlVideo.href = videoUrl;
 
-      if (trimCard) trimCard.classList.toggle('hidden', isFullRecording);
-      if (burnBtn) burnBtn.classList.toggle('hidden', isFullRecording);
-      if (delBtn) delBtn.classList.toggle('hidden', isFullRecording);
-
-      const loadToken = ++modalSubtitleSeq;
-      modalParsedSubs = [];
-      subOverlay.classList.add('hidden');
       if (srtUrl) {
         dlSrt.href = srtUrl;
         dlSrt.classList.remove('hidden');
-        loadModalSubtitles(srtUrl, loadToken);
+        loadModalSubtitles(srtUrl, videoUrl);
       } else {
         dlSrt.classList.add('hidden');
+        subOverlay.classList.add('hidden');
+        modalParsedSubs = [];
       }
 
-      player.src = videoUrl;
       player.loop = modalLooping;
       modal.classList.remove('hidden');
-      modal.querySelector('button')?.focus();
-
-      try {
-        await player.play();
-        document.getElementById('modal-play-icon').textContent = "⏸";
-      } catch (err) {
-        document.getElementById('modal-play-icon').textContent = "▶";
-      }
 
       player.onloadedmetadata = () => {
         const dur = player.duration || 0;
@@ -1375,7 +1114,9 @@
         const endEl = document.getElementById('trim-end-sec');
         const trimFb = document.getElementById('trim-feedback');
         if (startEl) startEl.value = '0';
-        if (endEl && dur > 0) endEl.value = dur.toFixed(1);
+        startEl.max = endEl.max = String(dur);
+        endEl.value = String(Math.floor(dur * 1000) / 1000);
+        syncCuts();
         if (trimFb) trimFb.classList.add('hidden');
       };
 
@@ -1402,21 +1143,39 @@
           document.getElementById('modal-play-icon').textContent = "↺";
         }
       };
+      player.src = videoUrl;
+      try {
+        await player.play();
+        document.getElementById('modal-play-icon').textContent = "⏸";
+      } catch (err) {
+        document.getElementById('modal-play-icon').textContent = "▶";
+      }
     }
 
     function closeReviewModal() {
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
-      if (player) {
-        player.pause();
-        player.removeAttribute('src');
-        player.load();
-      }
+      currentModalVideoUrl = '';
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
       modal.classList.add('hidden');
-      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
-        lastModalTrigger.focus();
-        lastModalTrigger = null;
-      }
+    }
+
+    async function saveClipTitle(event) {
+      event.preventDefault();
+      const url = currentModalVideoUrl;
+      const input = document.getElementById('clip-title-input');
+      if (!url || !input.value.trim()) return showToast('Enter a title first.', 'warning');
+      try {
+        const result = await postAction('/api/clips/title', {clip_url: url, title: input.value.trim()});
+        if (url !== currentModalVideoUrl) return;
+        input.value = result.title;
+        document.getElementById('modal-review-title').textContent = result.title;
+        document.getElementById('modal-header-title').textContent = result.title;
+        showToast('Title saved.', 'success');
+        pollStatus();
+      } catch (error) { reportError(error); }
     }
 
     function setTrimPoint(which) {
@@ -1425,6 +1184,7 @@
       const cur = (player.currentTime || 0).toFixed(1);
       const el = document.getElementById(which === 'start' ? 'trim-start-sec' : 'trim-end-sec');
       if (el) el.value = cur;
+      syncCuts();
     }
 
     async function trimModalClip() {
@@ -1433,9 +1193,11 @@
       const endSec = parseFloat(document.getElementById('trim-end-sec')?.value || '0');
       const btn = document.getElementById('btn-modal-trim-save');
       const fb = document.getElementById('trim-feedback');
-      if (isNaN(startSec) || isNaN(endSec) || endSec - startSec < 0.5) {
+      const source = currentModalVideoUrl;
+      const duration = document.getElementById('modal-video-player').duration;
+      if (!Number.isFinite(duration) || startSec < 0 || endSec > duration || !(endSec - startSec >= 0.5)) {
         if (fb) {
-          fb.textContent = 'End must be >= 0.5s after Start';
+          fb.textContent = 'Choose at least 0.5s within this clip.';
           fb.className = 'font-mono text-[10px] text-rose-400';
           fb.classList.remove('hidden');
         }
@@ -1463,7 +1225,7 @@
             fb.classList.remove('hidden');
           }
           await pollStatus();
-          openReviewModal(data.clip_url, data.srt_url || '', document.getElementById('modal-header-title')?.textContent || 'Trimmed Clip');
+          if (source === currentModalVideoUrl) openReviewModal(data.clip_url, data.srt_url || '', document.getElementById('modal-header-title')?.textContent || 'Trimmed Clip');
         } else {
           if (fb) {
             fb.textContent = data.detail || 'Trim failed';
@@ -1500,12 +1262,14 @@
           body: JSON.stringify({
             clip_url: currentModalVideoUrl,
             include_headline: true,
-            include_subtitles: true
+            include_subtitles: document.getElementById('caption-style').value !== 'off',
+            caption_style: document.getElementById('caption-style').value === 'off'
+              ? 'white' : document.getElementById('caption-style').value
           })
         });
         const data = await res.json();
         if (res.ok && data.download_url) {
-          showToast("Export ready! Downloading captioned MP4...", "success");
+          showToast("Export ready. Downloading MP4…", "success");
           const a = document.createElement('a');
           a.href = data.download_url;
           a.download = data.filename || 'clip_captioned.mp4';
@@ -1527,42 +1291,16 @@
 
     async function deleteModalClip() {
       if (!currentModalVideoUrl) return;
-      const urlToDelete = currentModalVideoUrl;
-      closeReviewModal();
-
-      allClipsData = allClipsData.filter(c => c.url !== urlToDelete);
-      allSessionsData.forEach(s => {
-        if (s.clips) {
-          s.clips = s.clips.filter(c => c.url !== urlToDelete);
-          s.clip_count = s.clips.length;
-        }
-      });
-      renderClipsList();
-      renderAllVideosView();
-
-      try {
-        const res = await fetch(`/api/clips/${encodeURIComponent(urlToDelete)}`, {
-          method: 'DELETE'
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          showToast(data.detail || "Could not delete clip.", "error");
-        }
-        pollStatus();
-      } catch (err) {
-        showToast("Error deleting clip: " + err, "error");
-        pollStatus();
-      }
+      const url = currentModalVideoUrl;
+      if (await deleteSingleClip(url) && currentModalVideoUrl === url) closeReviewModal();
     }
 
-    async function loadModalSubtitles(srtUrl, loadToken = modalSubtitleSeq) {
+    async function loadModalSubtitles(srtUrl, videoUrl) {
       try {
         const res = await fetch(srtUrl);
-        if (!res.ok || loadToken !== modalSubtitleSeq) return;
+        if (!res.ok) return;
         const srtText = await res.text();
-        if (loadToken === modalSubtitleSeq) {
-          modalParsedSubs = parseSRT(srtText);
-        }
+        if (videoUrl === currentModalVideoUrl) modalParsedSubs = parseSRT(srtText);
       } catch (err) {
         console.error("Modal sub error:", err);
       }
@@ -1587,7 +1325,7 @@
 
     function onModalSeek(percent) {
       const player = document.getElementById('modal-video-player');
-      if (!Number.isFinite(player.duration) || player.duration <= 0) return;
+      if (!player.duration) return;
       player.currentTime = (percent / 100) * player.duration;
     }
 
@@ -1596,37 +1334,41 @@
       modalLooping = !modalLooping;
       player.loop = modalLooping;
       const btn = document.getElementById('btn-modal-loop');
-      if (btn) btn.setAttribute('aria-pressed', String(modalLooping));
+      btn.setAttribute("aria-pressed", String(modalLooping));
       btn.className = modalLooping
         ? "text-white font-bold transition p-1 cursor-pointer scale-110"
         : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
     }
 
     // ==========================================================
+    // AI & Local Model Management (Google Gemini & Local Ollama)
+    // ==========================================================
+    // ==========================================================
     // Universal AI Engine Management (Single Place for All Types)
     // ==========================================================
     let currentAIProvider = 'ollama';
+    let settingsRevision = 0;
+    function pendingProvider(pending) {
+      document.getElementById('btn-universal-save').disabled = pending;
+      document.getElementById('btn-detect-test').disabled = pending;
+    }
     let hasSavedAISecret = false;
     let detectDebounceTimer = null;
 
     function openGeminiModal() {
-      lastModalTrigger = document.activeElement;
       const modal = document.getElementById('modal-gemini-key');
       if (modal) modal.classList.remove('hidden');
       const fb = document.getElementById('universal-feedback');
       if (fb) fb.classList.add('hidden');
       loadAISettings();
-      const inp = document.getElementById('modal-input-universal-link');
-      if (inp) inp.focus();
     }
 
     function closeGeminiModal() {
       const modal = document.getElementById('modal-gemini-key');
       if (modal) modal.classList.add('hidden');
-      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
-        lastModalTrigger.focus();
-        lastModalTrigger = null;
-      }
+      clearTimeout(detectDebounceTimer);
+      settingsRevision++;
+      document.getElementById('modal-input-universal-link').value = '';
     }
 
     function clearUniversalInput() {
@@ -1659,17 +1401,10 @@
         inp.value = 'http://127.0.0.1:11434';
       } else if (type === 'gemini') {
         inp.value = '';
-        inp.placeholder = 'Paste your Gemini API key (starts with AIza...)';
+        inp.placeholder = 'Paste a Google Gemini API key';
+        pendingProvider(true);
         inp.focus();
-        renderDetectionUI({
-          provider: 'gemini',
-          type_label: 'Google Gemini Cloud',
-          type_badge: 'Gemini API',
-          color: 'indigo',
-          endpoint: 'https://generativelanguage.googleapis.com',
-          model: 'gemini-1.5-flash',
-          description: 'Paste your Google Gemini API key (AIza...) above.'
-        });
+        inp.select();
         return;
       } else if (type === 'lmstudio') {
         inp.value = 'http://127.0.0.1:1234/v1';
@@ -1682,41 +1417,25 @@
     }
 
     function onUniversalLinkInput(val) {
+      pendingProvider(true);
+      settingsRevision++;
       clearTimeout(detectDebounceTimer);
-      detectDebounceTimer = setTimeout(async () => {
-        await runClientAIDetection(val.trim());
-      }, 150);
+      detectDebounceTimer = setTimeout(() => runClientAIDetection(val.trim()), 250);
     }
 
     async function runClientAIDetection(val) {
+      const revision = settingsRevision;
       try {
-        const res = await fetch('/api/settings/ai/detect', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ api_link: val })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          renderDetectionUI(data.detection);
-        }
-      } catch (e) {
-        const isOllama = val.includes(':11434') || val.toLowerCase().includes('ollama');
-        const isGemini = val.startsWith('AIza') || val.includes('googleapis.com') || (val.toLowerCase().includes('gemini') && !val.startsWith('http'));
-        const isOffline = !val || val.toLowerCase() === 'builtin';
-
-        renderDetectionUI({
-          provider: isOffline ? 'builtin' : (isOllama ? 'ollama' : (isGemini ? 'gemini' : 'openai_compat')),
-          type_label: isOffline ? 'Built-in Offline Engine' : (isOllama ? 'Local Ollama LLM' : (isGemini ? 'Google Gemini Cloud' : 'OpenAI / Custom')),
-          type_badge: isOffline ? 'OFFLINE' : (isOllama ? 'LOCAL' : (isGemini ? 'GEMINI' : 'API')),
-          color: isOffline ? 'neutral' : (isOllama ? 'emerald' : (isGemini ? 'indigo' : 'sky')),
-          endpoint: val,
-          model: isOllama ? 'gemma2:9b' : (isGemini ? 'gemini-1.5-flash' : 'default'),
-          description: isOffline ? 'Zero network, instant rule-based viral title generation.' : `Target link detected: ${val}`
-        });
+        const data = await postAction('/api/settings/ai/detect', {api_link: val});
+        if (revision === settingsRevision) renderDetectionUI(data.detection);
+      } catch (error) {
+        if (revision === settingsRevision) showToast('Could not detect the provider. Check the endpoint.', 'warning');
       }
     }
 
-    function renderDetectionUI(det, preferredModel = '') {
+    function renderDetectionUI(det) {
+      pendingProvider(false);
+
       const title = document.getElementById('detect-provider-title');
       const badge = document.getElementById('detect-provider-badge');
       const desc = document.getElementById('detect-provider-desc');
@@ -1725,7 +1444,6 @@
       const pill = document.getElementById('universal-active-pill');
       const modelSelect = document.getElementById('universal-select-model');
       const modelCount = document.getElementById('model-count-label');
-      const customInp = document.getElementById('universal-custom-model');
 
       if (title) title.textContent = det.type_label || 'Detected Engine';
       if (badge) {
@@ -1742,7 +1460,7 @@
           badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/20 font-bold uppercase shrink-0";
         }
       }
-      if (desc) desc.textContent = det.description || `Model: ${preferredModel || det.model || 'auto'}`;
+      if (desc) desc.textContent = det.description || `Model: ${det.model || 'auto'}`;
       if (dot) {
         if (det.provider === 'builtin') {
           dot.className = "w-2.5 h-2.5 rounded-full bg-neutral-400 shrink-0";
@@ -1755,49 +1473,38 @@
       if (chip) chip.textContent = det.type_badge || det.provider.toUpperCase();
       if (pill) pill.textContent = `Type: ${det.type_label}`;
 
-      if (modelSelect) {
-        const chosen = preferredModel || det.model || '';
-        if (det.provider === 'ollama') {
-          const modelsList = (det.models && det.models.length > 0) ? [...det.models] : ['gemma2:9b'];
-          if (chosen && !modelsList.includes(chosen)) modelsList.unshift(chosen);
-          modelSelect.innerHTML = modelsList.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-          modelSelect.value = chosen || modelsList[0];
-          if (modelCount) modelCount.textContent = `${modelsList.length} Local Model(s)`;
-        } else if (det.provider === 'gemini') {
-          const opts = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
-          if (chosen && !opts.includes(chosen)) opts.unshift(chosen);
-          modelSelect.innerHTML = opts.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-          modelSelect.value = chosen || opts[0];
-          if (modelCount) modelCount.textContent = "Google Cloud";
-        } else if (det.provider === 'openai_compat') {
-          const opts = [det.model || 'gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct', 'llama-3.3-70b-versatile', 'local-model'];
-          if (chosen && !opts.includes(chosen)) opts.unshift(chosen);
-          const unique = [...new Set(opts)];
-          modelSelect.innerHTML = unique.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-          modelSelect.value = chosen || unique[0];
-          if (modelCount) modelCount.textContent = "OpenAI Compatible";
-        } else {
-          modelSelect.innerHTML = `<option value="rule-based" selected>Rule-Based Offline Heuristics</option>`;
-          if (modelCount) modelCount.textContent = "Zero Network";
-        }
-        if (customInp) customInp.value = '';
-      }
+      const builtin = det.provider === 'builtin';
+      const models = [...new Set([det.model, ...(det.models || [])].filter(Boolean))];
+      if (builtin) models.splice(0, models.length, 'rule-based');
+      modelSelect.replaceChildren(...models.map(name => new Option(builtin ? 'Transcript or file name' : name, name)));
+      const custom = document.getElementById('universal-custom-model');
+      custom.value = '';
+      custom.classList.add('hidden');
+      if (!builtin) modelSelect.add(new Option('Enter model name…', '__custom__'));
+      modelSelect.disabled = builtin;
+      modelCount.textContent = builtin ? 'On device' : 'Provider model';
+      onModelSelectChange(modelSelect.value);
     }
 
-    function onModelSelectChange(val) {
-      const customInp = document.getElementById('universal-custom-model');
-      if (customInp && val) customInp.placeholder = `Override '${val}'...`;
+    function onModelSelectChange(value) {
+      const custom = document.getElementById('universal-custom-model');
+      custom.classList.toggle('hidden', value !== '__custom__');
+      if (value === '__custom__') custom.focus();
+    }
+
+    function selectedModel() {
+      const value = document.getElementById('universal-select-model').value;
+      return value === '__custom__' ? document.getElementById('universal-custom-model').value.trim() : value;
     }
 
     async function testUniversalAI() {
       const inp = document.getElementById('modal-input-universal-link');
-      const modelSelect = document.getElementById('universal-select-model');
-      const customInp = document.getElementById('universal-custom-model');
       const fb = document.getElementById('universal-feedback');
       const btn = document.getElementById('btn-detect-test');
 
       const rawLink = inp ? inp.value.trim() : '';
-      const model = (customInp && customInp.value.trim()) ? customInp.value.trim() : (modelSelect ? modelSelect.value : '');
+      const model = selectedModel();
+      if (!model) return showToast('Enter a model name.', 'warning');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
       fb.textContent = "Testing connection to API link/endpoint...";
@@ -1831,17 +1538,16 @@
 
     async function saveUniversalAI(overrideLink = null) {
       const inp = document.getElementById('modal-input-universal-link');
-      const modelSelect = document.getElementById('universal-select-model');
-      const customInp = document.getElementById('universal-custom-model');
       const fb = document.getElementById('universal-feedback');
       const saveBtn = document.getElementById('btn-universal-save');
 
       const typedLink = inp ? inp.value.trim() : '';
       const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
-      const model = (customInp && customInp.value.trim()) ? customInp.value.trim() : (modelSelect ? modelSelect.value : '');
+      const model = overrideLink === 'builtin' ? 'rule-based' : selectedModel();
+      if (!model) return showToast('Enter a model name.', 'warning');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
-      fb.textContent = "Connecting and saving AI engine...";
+      fb.textContent = "Saving title settings…";
       fb.classList.remove('hidden');
       if (saveBtn) saveBtn.disabled = true;
 
@@ -1859,11 +1565,9 @@
         if (res.ok) {
           fb.className = "p-3 rounded-xl text-xs font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30";
           fb.textContent = "✓ " + data.message;
-          if (inp && hasSavedAISecret && rawLink !== 'builtin') {
-            inp.value = '';
-          }
-          loadAISettings();
-          setTimeout(() => closeGeminiModal(), 1100);
+          closeGeminiModal();
+          showToast('Title settings saved.', 'success');
+          pollStatus();
         } else {
           fb.className = "p-3 rounded-xl text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/30";
           fb.textContent = "✕ " + (data.detail || "Failed to save AI configuration");
@@ -1877,8 +1581,6 @@
     }
 
     async function resetToBuiltin() {
-      hasSavedAISecret = false;
-      clearUniversalInput();
       await saveUniversalAI('builtin');
     }
 
@@ -1917,11 +1619,14 @@
     }
 
     async function loadAISettings() {
+      pendingProvider(true);
+      const revision = ++settingsRevision;
       try {
         const res = await fetch('/api/settings/ai');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error('Could not load saved title settings.');
         const data = await res.json();
         
+        if (settingsRevision !== revision) return;
         currentAIProvider = data.provider || 'ollama';
         hasSavedAISecret = Boolean(data.has_saved_secret);
 
@@ -1930,16 +1635,15 @@
           if (hasSavedAISecret) {
             inp.value = '';
             inp.placeholder = `Saved: ${data.masked_link || '••••••••'} (paste new key to replace)`;
-          } else if (!inp.value && data.masked_link) {
-            inp.value = data.masked_link;
+          } else {
+            inp.value = data.provider === 'builtin' ? '' : data.masked_link || '';
+            inp.placeholder = 'Paste an API key or local endpoint';
           }
         }
 
-        const savedModel = (currentAIProvider === 'gemini')
-          ? data.gemini_model
-          : (currentAIProvider === 'ollama' ? data.local_model : (currentAIProvider === 'openai_compat' ? data.model : ''));
         if (data.detection) {
-          renderDetectionUI(data.detection, savedModel);
+          const saved = {gemini: data.gemini_model, ollama: data.local_model, openai_compat: data.model};
+          renderDetectionUI({...data.detection, model: saved[data.provider] || data.detection.model});
         } else if (data.masked_link) {
           runClientAIDetection(data.masked_link);
         }
@@ -1950,7 +1654,7 @@
         
         updateAISummaryBadges(currentAIProvider, label, hasSavedAISecret || data.gemini_has_key || (data.masked_link && data.masked_link.length > 5));
       } catch (err) {
-        console.error("AI settings load error:", err);
+        if (settingsRevision === revision) reportError(err);
       }
     }
 
@@ -1959,17 +1663,6 @@
     // ==========================================================
     // Trash & Undo Recovery
     // ==========================================================
-    function openTrashModal() {
-      lastModalTrigger = document.activeElement;
-      const m = document.getElementById('modal-trash');
-      if (m) {
-        m.classList.remove('hidden');
-        m.querySelector('button')?.focus();
-      }
-      loadTrashItems();
-      loadTrashStorageStats();
-    }
-
     async function loadTrashStorageStats() {
       const note = document.getElementById('trash-storage-note');
       if (!note) return;
@@ -1979,27 +1672,30 @@
         const data = await res.json();
         const st = data.stats;
         if (st) {
-          note.textContent = `Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
+          note.textContent = `Free: ${st.free_mb} MB • Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
         }
       } catch (err) {}
+    }
+
+    function openTrashModal() {
+      const m = document.getElementById('modal-trash');
+      if (m) m.classList.remove('hidden');
+      loadTrashItems();
     }
 
     function closeTrashModal() {
       const m = document.getElementById('modal-trash');
       if (m) m.classList.add('hidden');
-      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
-        lastModalTrigger.focus();
-        lastModalTrigger = null;
-      }
     }
 
     async function loadTrashItems() {
+      loadTrashStorageStats();
       const listEl = document.getElementById('trash-items-list');
       if (!listEl) return;
       listEl.innerHTML = `<div class="text-xs text-neutral-500 py-6 text-center">Loading Trash...</div>`;
       try {
         const res = await fetch('/api/trash');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error('Could not load Trash.');
         const data = await res.json();
         const items = data.items || [];
         if (items.length === 0) {
@@ -2027,44 +1723,35 @@
       }
     }
 
-    async function restoreTrashItem(trashId) {
+    async function updateTrash(path, method) {
       try {
-        const res = await fetch(`/api/trash/restore/${encodeURIComponent(trashId)}`, { method: 'POST' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) showToast(data.detail || 'Could not restore clip.', 'error');
-        else showToast(data.message || 'Clip restored.', 'success');
-      } catch (err) {
-        showToast('Restore failed: ' + err, 'error');
-      }
-      await loadTrashItems();
-      pollStatus();
+        const response = await fetch(path, {method});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Trash operation failed.');
+        showToast(result.message, 'success');
+        await loadTrashItems();
+        pollStatus();
+      } catch (error) { reportError(error); }
     }
 
-    async function deleteTrashItemForever(trashId) {
-      try {
-        const res = await fetch(`/api/trash/${encodeURIComponent(trashId)}`, { method: 'DELETE' });
-        if (!res.ok) showToast('Could not permanently delete item.', 'error');
-      } catch (err) {
-        showToast('Delete failed: ' + err, 'error');
-      }
-      await loadTrashItems();
-      pollStatus();
+    function restoreTrashItem(id) {
+      return updateTrash('/api/trash/restore/' + encodeURIComponent(id), 'POST');
     }
 
-    async function emptyAllTrash() {
-      try {
-        const res = await fetch('/api/trash', { method: 'DELETE' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) showToast(data.detail || 'Could not empty trash.', 'error');
-        else showToast(data.message || 'Trash emptied.', 'info');
-      } catch (err) {
-        showToast('Empty trash failed: ' + err, 'error');
+    function deleteTrashItemForever(id) {
+      if (confirm('Permanently delete this clip and its captions? This cannot be undone.')) {
+        return updateTrash('/api/trash/' + encodeURIComponent(id), 'DELETE');
       }
-      await loadTrashItems();
-      pollStatus();
+    }
+
+    function emptyAllTrash() {
+      if (confirm('Permanently delete every item in Trash? This cannot be undone.')) {
+        return updateTrash('/api/trash', 'DELETE');
+      }
     }
 
     async function cleanOldRecordings() {
+      if (!confirm('Permanently delete ALL inactive raw recordings, including recent files?')) return;
       const btn = document.getElementById('btn-clean-old-rec');
       const note = document.getElementById('trash-storage-note');
       if (btn) btn.disabled = true;
@@ -2074,15 +1761,13 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clean_all_recordings: true })
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && note && data.cleanup) {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Cleanup failed.');
+        if (note && data.cleanup) {
           note.textContent = `Cleaned ${data.cleanup.deleted_recordings} raw recording(s), freed ${data.cleanup.freed_mb} MB.`;
-          showToast(note.textContent, 'success');
-        } else if (!res.ok) {
-          showToast(data.detail || 'Storage cleanup failed.', 'error');
         }
       } catch (err) {
-        showToast('Cleanup error: ' + err, 'error');
+        reportError(err);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -2118,64 +1803,95 @@
       }, 3600);
     }
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        const openDialog = [
-          ['modal-review-player', closeReviewModal],
-          ['modal-new-creator', closeNewCreatorModal],
-          ['modal-gemini-key', closeGeminiModal],
-          ['modal-trash', closeTrashModal],
-        ].find(([id]) => {
-          const m = document.getElementById(id);
-          return m && !m.classList.contains('hidden');
-        });
-        if (openDialog) {
-          openDialog[1]();
-          return;
-        }
-        if (document.body.classList.contains('menu-open')) {
-          toggleNavigation(false);
-        }
+    const preview = document.querySelector('.editor-preview');
+    const clipVideo = document.getElementById('modal-video-player');
+    async function fullPreview() {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (preview.requestFullscreen) await preview.requestFullscreen();
+        else clipVideo.webkitEnterFullscreen();
+      } catch {
+        showToast('Fullscreen unavailable in this browser.', 'warning');
+      }
+    }
+    preview.addEventListener('click', toggleModalPlay);
+    for (const event of ['play', 'pause']) {
+      clipVideo.addEventListener(event, () => {
+        document.getElementById('modal-play-icon').textContent = clipVideo.paused ? '▶' : '⏸';
+      });
+    }
+    const cutFields = ['start', 'end'].map(side => document.getElementById('trim-' + side + '-sec'));
+    const cutHandles = ['start', 'end'].map(side => document.getElementById('cut-' + side));
+    function syncCuts() {
+      const duration = Number(cutFields[1].max);
+      if (!(duration > 0)) return;
+      const [a, b] = cutFields.map(input => input.valueAsNumber);
+      const valid = a >= 0 && b <= duration && b - a >= 0.499999;
+      document.getElementById('cut-duration').textContent = valid
+        ? (b - a).toFixed(2) + ' s selected' : 'Select at least 0.5 s inside the video';
+      document.getElementById('btn-modal-trim-save').disabled = !valid;
+      cutHandles.forEach((handle, index) => {
+        handle.max = duration;
+        handle.value = cutFields[index].value;
+        handle.parentNode.style.setProperty(index ? '--out' : '--in', handle.value / duration * 100 + '%');
+      });
+    }
+    cutHandles.forEach((handle, index) => {
+      cutFields[index].addEventListener('input', syncCuts);
+      handle.addEventListener('input', () => {
+        const limit = Number(cutHandles[1-index].value) + (index ? 0.5 : -0.5);
+        const point = index ? Math.max(limit, +handle.value) : Math.min(limit, +handle.value);
+        cutFields[index].value = Math.max(0, Math.min(+handle.max, point)).toFixed(3);
+        syncCuts();
+        clipVideo.currentTime = +handle.value;
+      });
+    });
+
+    const dialogs = document.querySelectorAll('[role="dialog"]');
+    for (const dialog of dialogs) {
+      let opener;
+      let visible = false;
+      new MutationObserver(() => {
+        if (visible === !dialog.classList.contains('hidden')) return;
+        visible = !visible;
+        if (visible) {
+          opener = document.activeElement;
+          dialog.tabIndex = -1;
+          dialog.focus({preventScroll:true});
+        } else opener?.focus({preventScroll:true});
+      }).observe(dialog, {attributes:true, attributeFilter:['class']});
+    }
+    document.addEventListener('keydown', e => {
+      const dialog = [...dialogs].reverse().find(el => !el.classList.contains('hidden'));
+      if (!dialog) return;
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        if (dialog.id === 'modal-review-player') closeReviewModal();
+        else if (dialog.id === 'modal-gemini-key') closeGeminiModal();
+        else dialog.classList.add('hidden');
       }
       if (e.key === 'Tab') {
-        const openModal = ['modal-review-player', 'modal-new-creator', 'modal-gemini-key', 'modal-trash']
-          .map(id => document.getElementById(id))
-          .find(m => m && !m.classList.contains('hidden'));
-        if (openModal) {
-          const focusables = [...openModal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
-            .filter(el => el.offsetParent !== null);
-          if (focusables.length > 0) {
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey && document.activeElement === first) {
-              e.preventDefault();
-              last.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-              e.preventDefault();
-              first.focus();
-            }
-          }
-        }
-      }
-      if (e.code === 'Space') {
-        const tag = (document.activeElement?.tagName || '').toLowerCase();
-        if (tag === 'button' || tag === 'input' || tag === 'textarea' || tag === 'select') return;
-        const review = document.getElementById('modal-review-player');
-        const vid = document.getElementById('modal-video-player');
-        if (review && !review.classList.contains('hidden') && vid) {
+        const controls = [...dialog.querySelectorAll('input, button, select, textarea, a[href]')]
+          .filter(el => !el.disabled && el.getClientRects().length);
+        const edge = e.shiftKey ? controls.at(-1) : controls[0];
+        if (e.target === dialog || !dialog.contains(e.target) ||
+            e.target === (e.shiftKey ? controls[0] : controls.at(-1))) {
           e.preventDefault();
-          toggleModalPlay();
+          edge?.focus();
         }
       }
+      if (dialog.id !== 'modal-review-player' || e.ctrlKey || e.altKey || e.metaKey ||
+          e.target.closest('input, select, textarea, button, a')) return;
+      const action = {Space:toggleModalPlay, KeyF:fullPreview,
+        ArrowLeft:() => modalSeekRel(-5), ArrowRight:() => modalSeekRel(5)}[e.code];
+      if (action) { e.preventDefault(); action(); }
     });
 
     // Startup
     window.addEventListener('DOMContentLoaded', () => {
       initChart();
-      loadAISettings();
       pollStatus();
       if (!statusPollHandle) {
-        statusPollHandle = setInterval(() => { if (!polling) pollStatus(); }, 1500);
+        statusPollHandle = setInterval(() => { if (!document.hidden && !polling) pollStatus(); }, 1500);
       }
     });
 
@@ -2191,15 +1907,9 @@ function toggleNavigation(open) {
 menuButton.onclick = () => toggleNavigation(!document.body.classList.contains('menu-open'));
 document.getElementById('scrim').onclick = () => toggleNavigation(false);
 navigation.addEventListener('click', e => {
-  if (document.body.classList.contains('menu-open') && e.target.closest('[onclick]')) {
-    const opener = e.target.closest('[onclick]').getAttribute('onclick') || '';
-    const opensModal = opener.includes('Modal');
-    document.body.classList.remove('menu-open');
-    menuButton.setAttribute('aria-expanded', 'false');
-    document.querySelector('main').inert = false;
-    if (!opensModal && navigation.contains(document.activeElement)) menuButton.focus();
-  }
+  if (document.body.classList.contains('menu-open') && e.target.closest('[onclick]')) toggleNavigation(false);
 }, true);
-matchMedia('(max-width: 960px)').addEventListener('change', () => {
-  if (document.body.classList.contains('menu-open')) toggleNavigation(false);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') toggleNavigation(false);
 });
+matchMedia('(max-width: 960px)').addEventListener('change', () => toggleNavigation(false));

@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -54,10 +56,10 @@ def test_anonymous_workspace_is_not_first_account(client):
 
 def test_clip_editor_accepts_only_owned_video_files(tmp_path):
     root = tmp_path / "user_1"
-    root.mkdir()
-    clip = root / "example.mp4"
+    (root / "creator").mkdir(parents=True)
+    clip = root / "creator" / "example.mp4"
     clip.touch()
-    assert server._resolve_clip(root, 1, "/clips/user_1/example.mp4") == clip
+    assert server._resolve_clip(root, 1, "/clips/user_1/creator/example.mp4") == clip
     note = root / "notes.txt"
     note.touch()
     for item in (note, root):
@@ -92,6 +94,18 @@ def test_headlines_use_transcript_and_respect_saved_title(tmp_path):
     assert server.generate_eye_catching_title("studio", "money", captions) == "HERE'S THE WINNER!"
     captions.with_suffix(".title").write_text("My edit")
     assert server.generate_eye_catching_title("studio", "money", captions) == "MY EDIT"
+
+
+def test_connection_probe_uses_saved_endpoint_and_model(client, monkeypatch):
+    url = "http://127.0.0.1:1234/v1"
+    response = client.post("/api/settings/ai/universal", json={
+        "api_link": url, "model": "demo-local", "validate_connection": False,
+    })
+    assert response.status_code == 200
+    probe = Mock(return_value=(True, "ok"))
+    monkeypatch.setattr(server, "test_openai_compat", probe)
+    assert client.post("/api/settings/ai/test", json={}).status_code == 200
+    probe.assert_called_once_with(url, "lm-studio", "demo-local")
 
 
 def test_deleted_active_creator_stays_deleted(client):
@@ -143,3 +157,10 @@ def test_finished_recording_visible_in_sessions_without_clips(client):
     matched = [s for s in status["sessions"] if s["streamer"] == "IShowSpeed"]
     assert len(matched) == 1
     assert matched[0]["recording_url"] == f"/rec/user_{user['id']}/{rec_file.name}"
+
+
+def test_low_space_prevents_upload(client, monkeypatch):
+    monkeypatch.setattr(server.shutil, "disk_usage", lambda _: Mock(free=1024))
+    response = client.post("/api/upload-video", files={"file": ("test.mp4", b"123", "video/mp4")})
+    assert response.status_code == 507
+    assert not list(server.REC_DIR.rglob("upload_*"))

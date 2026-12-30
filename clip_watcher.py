@@ -21,6 +21,7 @@ import argparse
 import collections
 import datetime
 import json
+import os
 import queue
 import re
 import shutil
@@ -30,7 +31,9 @@ import subprocess
 import sys
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Force unbuffered UTF-8 stdout/stderr for immediate live logging on Windows consoles
 if hasattr(sys.stdout, "reconfigure"):
@@ -61,65 +64,49 @@ def extract_youtube_video_id(url_or_id: str) -> str | None:
     return None
 
 
-def resolve_stream_target(target: str) -> dict:
-    """
-    Detects whether target is Twitch, YouTube, or Kick, resolving URLs and identifiers.
-    """
-    t = (target or "").strip()
-    t_low = t.lower()
-    raw_yt_match = re.fullmatch(r"youtube_([a-zA-Z0-9_-]{11})", t, re.IGNORECASE)
-    raw_yt_id = raw_yt_match.group(1) if raw_yt_match else extract_youtube_video_id(t)
-    # Twitch handles only allow [a-zA-Z0-9_], whereas bare 11-char YT IDs without URL need '-' to disambiguate
-    is_yt = (
-        ("youtube.com" in t_low)
-        or ("youtu.be" in t_low)
-        or (raw_yt_match is not None)
-        or (raw_yt_id is not None and "-" in t and "/" not in t)
-    )
-    is_kick = "kick.com" in t_low
-
-    if is_yt:
-        vid_id = raw_yt_id if raw_yt_match else extract_youtube_video_id(t)
-        if vid_id:
-            stream_url = f"https://www.youtube.com/watch?v={vid_id}"
-            display_name = f"youtube_{vid_id}"
-        else:
-            stream_url = t if t_low.startswith(("http://", "https://")) else f"https://{t}"
-            path_parts = [p for p in stream_url.split("?")[0].split("#")[0].split("/") if p and ":" not in p]
-            if len(path_parts) >= 2 and path_parts[-1].lower() in ("live", "streams", "videos"):
-                raw_name = path_parts[-2]
-            elif path_parts:
-                raw_name = path_parts[-1]
-            else:
-                raw_name = "youtube_stream"
-            raw_name = raw_name.lstrip("@._")
-            display_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", raw_name).lstrip("._") or "youtube_stream"
-            vid_id = None
-
-        return {
-            "platform": "youtube",
-            "stream_url": stream_url,
-            "display_name": display_name,
-            "youtube_video_id": vid_id,
-        }
-    elif is_kick:
-        clean = re.sub(r"^https?://(?:www\.)?kick\.com/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("?")[0].split("#")[0].split("/")[0].lstrip("@#")
-        return {
-            "platform": "kick",
-            "stream_url": f"https://kick.com/{clean}",
-            "display_name": clean or "kick_stream",
-            "channel": clean,
-        }
+def resolve_stream_target(target: str, platform: str | None = None) -> dict:
+    """Normalize exact channel handles and supported public stream URLs."""
+    raw = (target or "").strip()
+    if re.fullmatch(r"youtube_[a-zA-Z0-9_-]{11}", raw, re.I):
+        raw = "https://youtu.be/" + raw[8:]
+    elif "-" in raw and re.fullmatch(r"[a-zA-Z0-9_-]{11}", raw) and not platform:
+        raw = "https://youtu.be/" + raw
+    if not raw or any(ch.isspace() for ch in raw):
+        raise ValueError("Enter a channel handle or a stream URL.")
+    if "/" in raw or "." in raw:
+        url = urlsplit(raw if "://" in raw else "https://" + raw)
+        host = (url.hostname or "").lower().removeprefix("www.")
+        if url.scheme not in ("http", "https") or url.netloc.lower() != url.hostname:
+            raise ValueError("Use a standard Twitch, YouTube or Kick URL.")
+        sites = {"twitch.tv": "twitch", "kick.com": "kick", "youtube.com": "youtube",
+                 "m.youtube.com": "youtube", "youtu.be": "youtube"}
+        platform = sites.get(host)
+        if not platform:
+            raise ValueError("Only Twitch, YouTube and Kick URLs are supported.")
+        handle = url.path.strip("/")
     else:
-        clean = re.sub(r"^https?://(?:www\.)?twitch\.tv/", "", t, flags=re.IGNORECASE)
-        clean = clean.split("?")[0].split("#")[0].split("/")[0].lstrip("@#").lower()
-        return {
-            "platform": "twitch",
-            "stream_url": f"https://twitch.tv/{clean}",
-            "display_name": clean or "twitch_stream",
-            "channel": clean,
-        }
+        handle = raw
+        platform = platform or "twitch"
+
+    if platform == "youtube":
+        video_id = extract_youtube_video_id(raw)
+        if video_id:
+            return {"platform": platform, "stream_url": f"https://www.youtube.com/watch?v={video_id}",
+                    "display_name": f"youtube_{video_id}", "youtube_video_id": video_id}
+        handle = handle.removesuffix("/live")
+        if handle in ("watch", "live", "shorts") or not re.fullmatch(r"(?:@|channel/|c/|user/)?[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}", handle):
+            raise ValueError("Use a YouTube channel or live video link.")
+        if "/" not in handle and not handle.startswith("@"):
+            handle = "@" + handle
+        return {"platform": platform, "stream_url": f"https://www.youtube.com/{handle}/live",
+                "display_name": handle.split("/")[-1].lstrip("@"), "youtube_video_id": None}
+
+    channel = handle.lstrip("@#").lower()
+    if platform not in ("twitch", "kick") or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", channel):
+        raise ValueError("Enter a single Twitch or Kick channel name.")
+    domain = "kick.com" if platform == "kick" else "twitch.tv"
+    return {"platform": platform, "stream_url": f"https://{domain}/{channel}",
+            "display_name": channel, "channel": channel}
 
 
 class TwitchIRCListener(threading.Thread):
@@ -606,6 +593,25 @@ class SpikeDetector:
 _WHISPER_LOCK = threading.Lock()
 
 
+@lru_cache(maxsize=1)
+def nvenc_available():
+    """Probe a real encode once. Some FFmpeg builds list NVENC on hosts without a GPU."""
+    try:
+        result = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                                 "color=s=1080x1920", "-frames:v", "1", "-c:v", "h264_nvenc",
+                                 "-f", "null", "-"], capture_output=True, timeout=8)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def encoder_args(quality=22):
+    if os.getenv("CLIP_MAX_ENCODER") == "nvenc" and nvenc_available():
+        return ["-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4",
+                "-rc", "vbr", "-cq", str(quality), "-b:v", "0"]
+    return ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", str(quality)]
+
+
 def build_vertical_filter_complex(layout: str = "blur") -> str:
     """
     Returns the FFmpeg filter_complex string for 1080x1920 9:16 vertical output.
@@ -680,10 +686,20 @@ class ClipProcessor:
         end_time = spike_stream_time + 10.0
         duration = end_time - start_time
         ready_wall_time = trigger_wall_time + 12.0
+        self._enqueue(start_time, duration, spike_stream_time, ready_wall_time)
+
+    def schedule_recent(self, stream_time: float):
+        """Manual cuts end at the click, independently of spike lookahead."""
+        duration = min(30.0, stream_time)
+        self._enqueue(stream_time - duration, duration, stream_time, time.time())
+
+    def _enqueue(self, start_time, duration, spike_stream_time, ready_wall_time):
+        if self._stop_event.is_set():
+            return
         self.clip_counter += 1
         clip_id = self.clip_counter
 
-        self.log(f"[Queue] Scheduled Clip #{clip_id} from {start_time:.1f}s to {end_time:.1f}s (duration: {duration:.1f}s)")
+        self.log(f"[Queue] Scheduled Clip #{clip_id} from {start_time:.1f}s to {start_time + duration:.1f}s (duration: {duration:.1f}s)")
         self.work_queue.put({
             "clip_id": clip_id,
             "start_time": start_time,
@@ -752,10 +768,7 @@ class ClipProcessor:
             "-filter_complex", filter_complex,
             "-map", "[v]",
             "-map", "0:a?",
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-preset", "fast",
-            "-crf", "22",
+            *encoder_args(),
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
@@ -818,6 +831,7 @@ def burn_clip_overlays(
     output_path: Path,
     srt_path: Path | None = None,
     headline: str = "",
+    caption_style: str = "white",
 ) -> tuple[bool, str]:
     """
     Burns the viral headline banner and/or .srt subtitles directly into a 9:16 MP4 export
@@ -862,10 +876,12 @@ def burn_clip_overlays(
             )
 
         if use_srt:
+            color = "&H0000E5FF" if caption_style == "yellow" else "&H00FFFFFF"
+            size = 26 if caption_style == "large" else 20
             escaped_srt = _escape_filter_value(srt_path.name)
             vf_parts.append(
                 f"subtitles=filename='{escaped_srt}'{fonts_dir_opt}:force_style='"
-                "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,"
+                f"FontName=Arial,FontSize={size},PrimaryColour={color},"
                 "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Bold=1,Alignment=2,MarginV=65'"
             )
 
@@ -878,7 +894,7 @@ def burn_clip_overlays(
             "ffmpeg", "-y",
             "-i", str(mp4_path.resolve()),
             "-vf", ",".join(vf_parts),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+            *encoder_args(),
             "-c:a", "copy",
             "-movflags", "+faststart",
             "-f", "mp4",
@@ -968,6 +984,10 @@ def trim_clip_file(
     if start_sec < 0 or end_sec <= start_sec or (end_sec - start_sec) < 0.5:
         return False, "End time must be at least 0.5 seconds after start time."
 
+    duration = probe_media_duration(mp4_path)
+    if duration is not None and start_sec >= duration:
+        return False, "Trim starts beyond the end of the video."
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     staging_path = output_path.with_suffix(".mp4.tmp")
     cmd = [
@@ -975,7 +995,7 @@ def trim_clip_file(
         "-ss", f"{start_sec:.2f}",
         "-to", f"{end_sec:.2f}",
         "-i", str(mp4_path.resolve()),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+        *encoder_args(),
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",
         "-f", "mp4",
@@ -1052,7 +1072,10 @@ def main():
     )
 
     args = parser.parse_args()
-    target_info = resolve_stream_target(args.target)
+    try:
+        target_info = resolve_stream_target(args.target)
+    except ValueError as error:
+        parser.error(str(error))
 
     # If YouTube target has no video_id yet (e.g. @Channel/live), probe streamlink for metadata
     if target_info["platform"] == "youtube" and not target_info.get("youtube_video_id"):
@@ -1077,7 +1100,7 @@ def main():
     print(f" Platform         : {target_info['platform'].upper()}")
     print(f" Target Stream    : {target_info['stream_url']}")
     print(f" Spike Threshold  : >= {args.multiplier}x (median of last 3 min) AND >= {args.min_messages} messages")
-    print(f" Clip Parameters  : 20s before + 10s after, center-cropped 9:16")
+    print(" Clip Parameters  : 20s before + 10s after, center-cropped 9:16")
     print(f" Subtitles        : Whisper ({args.whisper_model}) -> .srt")
     print(f" Output Folders   : {args.rec_dir}/ (full stream), {args.clips_dir}/ (clips & srt)")
     print("=" * 70)
@@ -1124,7 +1147,7 @@ def main():
     time.sleep(5)
 
     if not recorder.is_alive():
-        print(f"\n[Notice] Stream appears offline or streamlink exited.")
+        print("\n[Notice] Stream appears offline or streamlink exited.")
         if chat_listener:
             chat_listener.stop()
         recorder.stop()

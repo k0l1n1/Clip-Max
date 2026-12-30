@@ -1,7 +1,7 @@
-import os
-import urllib.request
 import json
+import os
 import time
+import urllib.request
 
 BASE_URL = os.getenv("CLIP_MAX_TEST_URL", "http://127.0.0.1:8000")
 AUTH_TOKEN = None

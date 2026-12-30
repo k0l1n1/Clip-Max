@@ -34,7 +34,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, UploadFile, File, Form, Request, Response
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -48,19 +57,22 @@ if hasattr(sys.stderr, "reconfigure"):
 
 # Import core watcher components
 from clip_watcher import (
+    _WHISPER_LOCK,
     ClipProcessor,
     SpikeDetector,
     StreamRecorder,
     TwitchIRCListener,
     YouTubeChatListener,
-    _WHISPER_LOCK,
     build_vertical_filter_complex,
     burn_clip_overlays,
+    encoder_args,
     find_streamlink_base_cmd,
     probe_media_duration,
     resolve_stream_target,
     trim_clip_file,
 )
+from highlights import face_filter, loudest_window
+
 
 def _shutdown_cleanup():
     with _MANAGERS_LOCK:
@@ -125,6 +137,8 @@ _DB_LOCK = threading.RLock()
 def get_db():
     with _DB_LOCK:
         conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+        if os.name == "posix":
+            DB_PATH.chmod(0o600)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:
@@ -165,6 +179,9 @@ def init_db():
                 UNIQUE(user_id, name),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS initialized_creators (user_id INTEGER PRIMARY KEY);
         """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS user_ai_settings (
@@ -957,7 +974,10 @@ def generate_eye_catching_title(c_name: str, mp4_stem: str, srt_file: Path | Non
         if ai_title:
             try:
                 title_file = srt_file.with_suffix(".title")
-                title_file.write_text(ai_title, encoding="utf-8")
+                with title_file.open("x", encoding="utf-8") as output:
+                    output.write(ai_title)
+            except FileExistsError:
+                return title_file.read_text(encoding="utf-8").strip().upper()
             except Exception:
                 pass
             return ai_title
@@ -1063,6 +1083,8 @@ class CreatorSession:
         self.handle = info.get("handle", name)
         self.stream_url = ""
         self.youtube_video_id = None
+        self.retry_at = 0.0
+        self.retry_count = 0
         self.is_running = False
         self.is_monitoring_chat = False
         self.recorder = None
@@ -1126,7 +1148,7 @@ class CreatorSession:
             finally:
                 with self._state_lock:
                     self._yt_resolve_inflight = False
-                    if yt_id and not self.youtube_video_id and self.platform == "youtube":
+                    if self.is_running and yt_id and not self.youtube_video_id and self.platform == "youtube":
                         self.youtube_video_id = yt_id
                         if not (self.chat_listener and getattr(self.chat_listener, "running", False)):
                             self.chat_listener = YouTubeChatListener(video_id=yt_id, on_log=self.manager.add_log)
@@ -1177,6 +1199,13 @@ class CreatorSession:
             self.is_monitoring_chat = True
             self.manager.add_log(f"[Twitch IRC] Connected to #{channel} chat for {self.name}.")
 
+    def stop_chat(self):
+        if self.chat_listener:
+            self.chat_listener.stop()
+        self.chat_listener = None
+        self.is_monitoring_chat = False
+        self.detector = None
+
     def _finalize_session_async(self, rec: StreamRecorder | None, proc: ClipProcessor | None):
         if not rec:
             return
@@ -1206,6 +1235,12 @@ class CreatorSession:
             if self.is_running and self.recorder and self.recorder.is_alive():
                 return True, f"Recording already running for {self.name}"
 
+            self.retry_at = 0.0
+            if shutil.disk_usage(self.manager.rec_dir).free < 256 * 1024**2:
+                self.is_running = False
+                return False, "Less than 256 MB free for recordings."
+            self.retry_count = 0
+            self.youtube_video_id = None
             self.min_messages = min_messages
             self.quality = quality
             self.whisper_model = whisper_model
@@ -1216,6 +1251,7 @@ class CreatorSession:
                 self.detector.min_messages = min_messages
 
             target_info = resolve_stream_target(self.handle or self.name)
+            target_info["display_name"] = self.name
             self.manager.add_log(f"Starting stream recording for {self.platform.upper()}: {self.stream_url} ({self.name})...")
 
             if self.clip_processor:
@@ -1231,8 +1267,8 @@ class CreatorSession:
             started = self.recorder.start()
             if not started:
                 self.is_running = False
-                self.manager.add_log(f"Notice: Video stream appears offline for {self.name}, but chat velocity is active.")
-                return True, f"Chat velocity active for {self.name} (stream offline)."
+                self.stop_chat()
+                return False, f"Could not start recording for {self.name}. Check stream availability."
 
             self.clip_processor = ClipProcessor(
                 rec_path=self.recorder.rec_path,
@@ -1249,6 +1285,10 @@ class CreatorSession:
 
     def stop(self) -> tuple[bool, str]:
         with self._state_lock:
+            if self.retry_at:
+                self.retry_at = 0.0
+                self.is_running = False
+                return True, f"Cancelled reconnect for {self.name}."
             if not self.is_running:
                 return False, f"Stream recording is not currently running for {self.name}."
 
@@ -1256,13 +1296,14 @@ class CreatorSession:
             rec = self.recorder
             proc = self.clip_processor
             self.manager.add_log(f"Stopping stream recorder for {self.name}...")
+            self.stop_chat()
             if rec:
                 rec.stop()
             if proc:
                 proc.stop()
             if rec:
                 self._finalize_session_async(rec, proc)
-            self.manager.add_log(f"Stream recorder stopped for {self.name}. Chat velocity remains active.")
+            self.manager.add_log(f"Stream recorder stopped for {self.name}.")
             return True, f"Stream recorder stopped for {self.name}."
 
     def _current_rec_media_seconds(self) -> float:
@@ -1286,10 +1327,9 @@ class CreatorSession:
             if media_time < 2.0 and (not self.recorder.rec_path.exists() or self.recorder.rec_path.stat().st_size == 0):
                 return False, "Recording is still buffering initial video frames. Please wait a few seconds."
 
-            spike_center = max(0.0, media_time - 5.0)
             self.manager.add_log(f"[Manual Clip] Triggered for {self.name} at {media_time:.1f}s. Cutting 30s 9:16 vertical video...")
-            self.clip_processor.schedule_clip(spike_center, trigger_wall_time=time.time())
-            return True, f"Manual clip scheduled for {self.name}! 9:16 vertical render will be ready in ~12s."
+            self.clip_processor.schedule_recent(media_time)
+            return True, f"Manual clip scheduled for {self.name}."
 
     def get_elapsed(self) -> float:
         if self.recorder and self.is_running and self.recorder.is_alive():
@@ -1408,7 +1448,7 @@ class CreatorSession:
             "-i", str(source_rec),
             "-filter_complex", filter_complex,
             "-map", "[v]", "-map", "0:a?",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+            *encoder_args(),
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
             "-f", "mp4",
@@ -1447,13 +1487,33 @@ class CreatorSession:
     def tick(self, now: float):
         should_resolve_yt = False
         with self._state_lock:
+            if self.retry_at:
+                if now >= self.retry_at:
+                    attempt = self.retry_count
+                    self.start(self.min_messages, self.quality, self.whisper_model, self.layout)
+                    self.retry_count = attempt
+                return
             if self.is_running and self.recorder and not self.recorder.is_alive() and not self._recorder_exit_logged:
+                self.is_running = False
+                self.stop_chat()
                 self._recorder_exit_logged = True
                 reason = self.recorder.last_error or "stream went offline or ended"
                 self.manager.add_log(f"[Streamlink] Recording ended for {self.name}: {reason}")
                 if self.clip_processor:
                     self.clip_processor.stop()
+                captured = isinstance(self.recorder.first_bytes_time, (float, int))
                 self._finalize_session_async(self.recorder, self.clip_processor)
+                self.clip_processor = None
+                self.custom_rec_active = False
+                if captured:
+                    self.retry_count = 0
+                if (captured or self.retry_count) and self.retry_count < 3:
+                    delay = (5, 15, 45)[self.retry_count]
+                    self.retry_count += 1
+                    self.retry_at = now + delay
+                    self.is_running = True
+                    self.manager.add_log(f"{self.name} disconnected. Retrying in {delay}s.")
+                return
 
             if (
                 self.is_running
@@ -1610,7 +1670,10 @@ class WatcherManager:
                     "handle": c_handle,
                     "avatar": c_avatar,
                 }
-            if not loaded:
+            first_visit = conn.execute(
+                "INSERT OR IGNORE INTO initialized_creators(user_id) VALUES (?)", (self.user_id,)
+            ).rowcount
+            if first_visit and not loaded:
                 for c in default_creators.values():
                     conn.execute(
                         "INSERT OR IGNORE INTO creators (user_id, name, platform, handle, avatar) VALUES (?, ?, ?, ?, ?)",
@@ -1638,26 +1701,25 @@ class WatcherManager:
             except ValueError as e:
                 return False, str(e)
 
+            if clean_name.lower() in self.sessions:
+                return False, "A creator with this name already exists."
+            if platform != "upload":
+                try:
+                    info = resolve_stream_target(handle, platform)
+                except ValueError as exc:
+                    return False, str(exc)
+                platform = info["platform"]
+                handle = info["stream_url"]
+
             creator_folder = (self.clips_dir / clean_name).resolve()
             if self.clips_dir.resolve() not in creator_folder.parents:
                 return False, "Invalid creator folder path."
             creator_folder.mkdir(parents=True, exist_ok=True)
 
-            # Avoid duplicate case-variant keys overwriting sessions
-            existing_key = next((k for k in list(self.creators.keys()) if k.lower() == clean_name.lower()), None)
-            if existing_key and existing_key != clean_name:
-                old_s = self.sessions.pop(existing_key.lower(), None)
-                if old_s:
-                    if old_s.is_running:
-                        old_s.stop()
-                    if old_s.chat_listener:
-                        old_s.chat_listener.stop()
-                del self.creators[existing_key]
-
             if not avatar:
                 if platform == "upload":
                     avatar = "/static/avatars/default.svg"
-                elif platform == "youtube" or "youtube" in handle.lower():
+                elif platform == "youtube" or "youtube" in handle:
                     avatar = f"https://unavatar.io/youtube/{clean_name}"
                 else:
                     avatar = f"https://unavatar.io/twitch/{clean_name}"
@@ -1670,12 +1732,6 @@ class WatcherManager:
             }
             self.creators[clean_name] = info
             self._save_creators()
-            old_sess = self.sessions.get(clean_name.lower())
-            if old_sess:
-                if old_sess.is_running:
-                    old_sess.stop()
-                if old_sess.chat_listener:
-                    old_sess.chat_listener.stop()
             self.sessions[clean_name.lower()] = CreatorSession(clean_name, info, self)
             self.add_log(f"Added creator '{clean_name}' (clips/{clean_name}/)")
             return True, f"Creator '{clean_name}' added successfully."
@@ -1774,12 +1830,14 @@ class WatcherManager:
             if self.clips_dir.resolve() not in dest_dir.parents:
                 return False, "Invalid destination folder."
             dest_dir.mkdir(parents=True, exist_ok=True)
-            for f in src_dir.iterdir():
-                if f.is_file() and f.name != "meta.json":
-                    target = dest_dir / f.name
-                    if target.exists():
-                        target = dest_dir / f"restored_{int(time.time())}_{f.name}"
-                    shutil.move(str(f), str(target))
+            files = [f for f in src_dir.iterdir() if f.is_file() and f.name != "meta.json"]
+            if not any(f.suffix == ".mp4" for f in files):
+                return False, "The original video is missing."
+            prefix = ""
+            if any((dest_dir / f.name).exists() for f in files):
+                prefix = f"restored_{secrets.token_hex(5)}_"
+            for f in files:
+                shutil.move(str(f), str(dest_dir / (prefix + f.name)))
             shutil.rmtree(src_dir, ignore_errors=True)
             self.add_log(f"[Trash] Restored '{meta.get('filename')}' to {creator}.")
             return True, f"Restored '{meta.get('filename')}'."
@@ -1857,108 +1915,54 @@ class WatcherManager:
         with self.lock:
             self.log_messages.append(f"[{now_str}] {text}")
 
-    def get_session(self, name_or_target: str) -> CreatorSession:
-        with self.lock:
-            key = (name_or_target or "").lower().strip()
-            if key in self.sessions:
-                return self.sessions[key]
-
-            parsed = resolve_stream_target(name_or_target)
-            parsed_disp = parsed["display_name"].lower()
-            for c_name, c_info in self.creators.items():
-                c_handle = (c_info.get("handle") or "").strip().lower()
-                c_handle_disp = resolve_stream_target(c_handle).get("display_name", "").lower() if c_handle else ""
-                if c_name.lower() == key or c_handle == key or (parsed_disp and (c_name.lower() == parsed_disp or c_handle_disp == parsed_disp)):
-                    if c_name.lower() not in self.sessions:
-                        self.sessions[c_name.lower()] = CreatorSession(c_name, c_info, self)
-                    sess = self.sessions[c_name.lower()]
-                    # Upgrade session handle/platform when caller passes an explicit canonical URL (e.g. YouTube/Kick)
-                    if (
-                        ("youtube.com" in key or "youtu.be" in key or "kick.com" in key or parsed["platform"] != "twitch")
-                        and (c_info.get("platform") != parsed["platform"] or c_info.get("handle", "").lower().startswith("https://twitch.tv/youtube_"))
-                    ):
-                        c_info["platform"] = parsed["platform"]
-                        c_info["handle"] = parsed["stream_url"]
-                        if parsed["platform"] != "twitch":
-                            c_info["avatar"] = "/static/avatars/default.svg"
-                        sess.info = c_info
-                        sess.platform = parsed["platform"]
-                        sess.handle = parsed["stream_url"]
-                        sess.stream_url = parsed["stream_url"]
-                        if parsed.get("youtube_video_id"):
-                            sess.youtube_video_id = parsed["youtube_video_id"]
-                        self._save_creators()
-                    return sess
-
-            disp_name = re.sub(r"[^a-zA-Z0-9 _.-]", "_", parsed["display_name"]).strip("._ ") or "creator"
+    def get_session(self, target: str) -> CreatorSession:
+        """Only an explicit start may create a new profile."""
+        direct = self.sessions.get(target.strip().lower())
+        if direct:
+            return direct
+        info = resolve_stream_target(target)
+        name = _sanitize_creator_name(info["display_name"])
+        for session in self.sessions.values():
+            if session.platform == "upload":
+                continue
             try:
-                disp_name = _sanitize_creator_name(disp_name)
+                saved = resolve_stream_target(session.handle, session.platform)
             except ValueError:
-                disp_name = "creator"
-            if disp_name.lower() not in self.sessions:
-                info = {
-                    "name": disp_name,
-                    "platform": parsed["platform"],
-                    "handle": parsed["stream_url"],
-                    "avatar": f"https://unavatar.io/twitch/{disp_name}" if parsed["platform"] == "twitch" else "/static/avatars/default.svg",
-                }
-                self.creators[disp_name] = info
-                self._save_creators()
-                self.sessions[disp_name.lower()] = CreatorSession(disp_name, info, self)
-            return self.sessions[disp_name.lower()]
+                continue
+            if saved["stream_url"] == info["stream_url"]:
+                return session
+        if name.lower() in self.sessions:
+            name = f"{info['platform']}_{name}"[:40]
+        success, message = self.add_creator(name, info["stream_url"], info["platform"])
+        if not success:
+            raise ValueError(message)
+        return self.sessions[name.lower()]
 
-    def set_active_creator(self, name_or_target: str):
+    def set_active_creator(self, name: str):
         with self.lock:
-            session = self.get_session(name_or_target)
+            session = self.sessions.get(name.strip().lower())
+            if not session:
+                return False, "Creator not found."
             self.active_creator = session.name
-        session.ensure_chat_listener()
-        return True, f"Now monitoring chat for {session.name}"
+            return True, f"Selected {session.name}"
 
-    def start(self, target: str, min_messages: int = 5, quality: str = "720p60,best", whisper_model: str = "tiny", layout: str = "blur"):
+    def start(self, target: str, **options):
         with self.lock:
-            session = self.get_session(target)
-            self.active_creator = session.name
-        return session.start(min_messages=min_messages, quality=quality, whisper_model=whisper_model, layout=layout)
-
-    def stop(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
+            try:
                 session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-        return session.stop()
+                success, message = session.start(**options)
+            except ValueError as error:
+                return False, str(error), None
+            if success:
+                self.active_creator = session.name
+            return success, message, dict(session.info, youtube_video_id=session.youtube_video_id)
 
-    def manual_clip(self, target: Optional[str] = None):
+    def control(self, action: str, target: Optional[str]):
         with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-        return session.manual_clip()
-
-    def start_custom_record(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-        return session.start_custom_record()
-
-    def stop_custom_record(self, target: Optional[str] = None):
-        with self.lock:
-            if target:
-                session = self.get_session(target)
-            else:
-                if not self.active_creator:
-                    return False, "No active creator selected."
-                session = self.get_session(self.active_creator)
-        return session.stop_custom_record()
+            session = self.sessions.get((target or self.active_creator or "").strip().lower())
+            if not session:
+                return False, "Select an existing creator."
+            return getattr(session, action)()
 
     def get_status(self):
         now = time.time()
@@ -2093,6 +2097,7 @@ class WatcherManager:
                 "is_active": is_active,
                 "is_live": is_live,
                 "is_recording": c_is_recording,
+                "reconnecting": bool(s and s.retry_at),
                 "is_custom_recording": c_is_custom_recording,
                 "custom_rec_elapsed": c_custom_rec_elapsed,
             })
@@ -2360,6 +2365,7 @@ def get_user_storage_stats(user_id: int) -> dict:
     rec_bytes = _dir_size_bytes(user_rec)
     mb = 1024 * 1024
     return {
+        "free_mb": shutil.disk_usage(user_rec).free // mb,
         "clips_mb": round(active_clips_bytes / mb, 2),
         "recordings_mb": round(rec_bytes / mb, 2),
         "trash_mb": round(trash_bytes / mb, 2),
@@ -2491,8 +2497,8 @@ def submit_media_job(user_id: int, label: str, fn) -> str:
             "created_at": now,
             "updated_at": now,
         }
-        # Keep only the 30 most recent jobs per user
-        user_jobs = sorted([j for j in _MEDIA_JOBS.values() if j["user_id"] == int(user_id)], key=lambda x: x["created_at"])
+        # Never evict a queued or running task.
+        user_jobs = sorted([j for j in _MEDIA_JOBS.values() if j["user_id"] == int(user_id) and j["status"] in ("done", "warning", "error")], key=lambda x: x["created_at"])
         for old in user_jobs[:-30]:
             _MEDIA_JOBS.pop(old["id"], None)
 
@@ -2654,7 +2660,7 @@ class AddCreatorRequest(BaseModel):
 def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
     _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
     manager = get_user_manager(user["id"])
-    success, msg = manager.start(
+    success, msg, creator = manager.start(
         target=req.target,
         min_messages=req.min_messages,
         quality=req.quality,
@@ -2663,61 +2669,41 @@ def api_start(req: StartRequest, user: dict = Depends(get_current_user)):
     )
     if not success:
         raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+    return {"status": "ok", "message": msg, "creator": creator}
 
 
-async def _read_optional_target(request: Request) -> Optional[str]:
-    try:
-        body = await request.json()
-        if isinstance(body, dict):
-            raw = body.get("target")
-            if isinstance(raw, str):
-                return raw
-    except Exception:
-        pass
-    return None
+class RecordingControl(BaseModel):
+    target: str | None = None
+
+
+def _control(action: str, req: RecordingControl | None, user: dict):
+    if action in ("manual_clip", "start_custom_record"):
+        _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
+    manager = get_user_manager(user["id"])
+    success, message = manager.control(action, req.target if req else None)
+    if not success:
+        raise HTTPException(status_code=400, detail=message)
+    return {"status": "ok", "message": message}
 
 
 @app.post("/api/stop")
-async def api_stop(request: Request, user: dict = Depends(get_current_user)):
-    manager = get_user_manager(user["id"])
-    target = await _read_optional_target(request)
-    success, msg = manager.stop(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_stop(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("stop", req, user)
 
 
 @app.post("/api/clip-now")
-async def api_clip_now(request: Request, user: dict = Depends(get_current_user)):
-    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
-    manager = get_user_manager(user["id"])
-    target = await _read_optional_target(request)
-    success, msg = manager.manual_clip(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_clip_now(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("manual_clip", req, user)
 
 
 @app.post("/api/custom-record/start")
-async def api_custom_record_start(request: Request, user: dict = Depends(get_current_user)):
-    _check_rate_limit(f"heavy:{user['id']}", max_calls=20, window_sec=60)
-    manager = get_user_manager(user["id"])
-    target = await _read_optional_target(request)
-    success, msg = manager.start_custom_record(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_custom_record_start(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("start_custom_record", req, user)
 
 
 @app.post("/api/custom-record/stop")
-async def api_custom_record_stop(request: Request, user: dict = Depends(get_current_user)):
-    manager = get_user_manager(user["id"])
-    target = await _read_optional_target(request)
-    success, msg = manager.stop_custom_record(target=target)
-    if not success:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"status": "ok", "message": msg}
+def api_custom_record_stop(req: RecordingControl | None = None, user: dict = Depends(get_current_user)):
+    return _control("stop_custom_record", req, user)
 
 
 @app.post("/api/upload-video")
@@ -2726,6 +2712,8 @@ async def api_upload_video(
     creator: str = Form("uploads"),
     whisper_model: WhisperModel = Form("tiny"),
     layout: Layout = Form("blur"),
+    highlight: bool = Form(False),
+    face_crop: bool = Form(False),
     user: dict = Depends(get_current_user),
 ):
     _check_rate_limit(f"upload:{user['id']}", max_calls=6, window_sec=60)
@@ -2752,6 +2740,8 @@ async def api_upload_video(
         if file.size and file.size > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
 
+        if shutil.disk_usage(manager.rec_dir).free < (file.size or 0) + 256 * 1024**2:
+            raise HTTPException(status_code=507, detail="Insufficient free disk space for conversion.")
         target_dir = (manager.clips_dir / clean_creator).resolve()
         if manager.clips_dir.resolve() not in target_dir.parents:
             raise HTTPException(status_code=400, detail="Invalid creator folder path.")
@@ -2763,6 +2753,8 @@ async def api_upload_video(
         temp_input = manager.rec_dir / f"upload_{timestamp}_{safe_filename}"
 
         total_bytes = 0
+        with _PROTECTED_RECORDINGS_LOCK:
+            _PROTECTED_RECORDING_PATHS.add(temp_input.resolve())
         try:
             with open(temp_input, "wb") as f:
                 while True:
@@ -2776,67 +2768,93 @@ async def api_upload_video(
             if total_bytes == 0:
                 raise HTTPException(status_code=400, detail="The uploaded file is empty.")
         except BaseException:
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
             if temp_input.exists():
                 temp_input.unlink(missing_ok=True)
             raise
 
-        target_dir.mkdir(parents=True, exist_ok=True)
-        with manager.lock:
-            if not any(k.lower() == clean_creator.lower() for k in manager.creators):
-                manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
+        staging = None
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            with manager.lock:
+                if not any(k.lower() == clean_creator.lower() for k in manager.creators):
+                    manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
 
-        base_stem = safe_filename.rsplit(".", 1)[0]
-        out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
-        staging = manager.rec_dir / f"encoding_{timestamp}.mp4.tmp"
-        out_clip_path = target_dir / out_clip_name
-        out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
+            base_stem = safe_filename.rsplit(".", 1)[0]
+            out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
+            staging = manager.rec_dir / f"encoding_{timestamp}.mp4.tmp"
+            out_clip_path = target_dir / out_clip_name
+            out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
-        def process_upload(progress_cb=None):
-            try:
-                if progress_cb:
-                    progress_cb(30, f"Encoding 9:16 ({layout}) video...")
-                manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
-                filter_complex = build_vertical_filter_complex(layout)
-                cmd = [
-                    "ffmpeg", "-y", "-i", str(temp_input),
-                    "-filter_complex", filter_complex,
-                    "-map", "[v]", "-map", "0:a?",
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
-                    "-c:a", "aac", "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    "-f", "mp4",
-                    str(staging),
-                ]
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                if res.returncode == 0 and staging.exists():
-                    staging.replace(out_clip_path)
-                    manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
-                    try:
-                        if progress_cb:
-                            progress_cb(70, "Transcribing subtitles (Whisper)...")
-                        from whisper.utils import get_writer
-                        manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
-                        with _WHISPER_LOCK:
-                            model = _get_whisper_model(whisper_model)
-                            transcription = model.transcribe(str(out_clip_path))
-                            writer = get_writer("srt", str(out_srt_path.parent))
-                            writer(transcription, str(out_clip_path))
-                        manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
-                        if progress_cb:
-                            progress_cb(90, "Generating viral headline...")
-                        generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
-                    except Exception as e:
-                        manager.add_log(f"Caption or title generation failed: {e}")
-                        return "Video saved. Caption or title generation failed."
-                else:
-                    manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
-                    raise RuntimeError("Video conversion failed. Check the source file and FFmpeg log.")
-            finally:
-                staging.unlink(missing_ok=True)
-                if temp_input.exists():
-                    temp_input.unlink(missing_ok=True)
+            def process_upload(progress_cb=None):
+                try:
+                    if progress_cb:
+                        progress_cb(30, f"Encoding 9:16 ({layout}) video...")
+                    manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
+                    seek = []
+                    filter_complex = build_vertical_filter_complex(layout)
+                    if highlight or face_crop:
+                        duration = probe_media_duration(temp_input)
+                        if not duration or duration > 7200:
+                            raise ValueError("Upload analysis needs a readable video up to two hours.")
+                        start = loudest_window(temp_input, duration) if highlight else 0
+                        if highlight:
+                            seek = ["-ss", str(start), "-t", "30"]
+                        if face_crop:
+                            filter_complex = face_filter(temp_input, start, min(30, duration) if highlight else duration)
+                    cmd = [
+                        "ffmpeg", "-y", *seek, "-i", str(temp_input),
+                        "-filter_complex", filter_complex,
+                        "-map", "[v]", "-map", "0:a?",
+                        *encoder_args(),
+                        "-c:a", "aac", "-b:a", "128k",
+                        "-movflags", "+faststart",
+                        "-f", "mp4",
+                        str(staging),
+                    ]
+                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    if res.returncode == 0 and staging.exists():
+                        staging.replace(out_clip_path)
+                        manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
+                        try:
+                            if progress_cb:
+                                progress_cb(70, "Transcribing subtitles (Whisper)...")
+                            from whisper.utils import get_writer
+                            manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
+                            with _WHISPER_LOCK:
+                                model = _get_whisper_model(whisper_model)
+                                transcription = model.transcribe(str(out_clip_path))
+                                writer = get_writer("srt", str(out_srt_path.parent))
+                                writer(transcription, str(out_clip_path))
+                            manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
+                            if progress_cb:
+                                progress_cb(90, "Generating viral headline...")
+                            generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
+                        except Exception as e:
+                            manager.add_log(f"Caption or title generation failed: {e}")
+                            return "Video saved. Caption or title generation failed."
+                    else:
+                        manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
+                        raise RuntimeError("Video conversion failed. Check the source file and FFmpeg log.")
+                finally:
+                    with _PROTECTED_RECORDINGS_LOCK:
+                        _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
+                        _PROTECTED_RECORDING_PATHS.discard(staging.resolve())
+                    staging.unlink(missing_ok=True)
+                    if temp_input.exists():
+                        temp_input.unlink(missing_ok=True)
 
-        job_id = submit_media_job(user["id"], f"Upload: {safe_filename}", process_upload)
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.add(staging.resolve())
+            job_id = submit_media_job(user["id"], f"Upload: {safe_filename}", process_upload)
+        except BaseException:
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
+                if staging:
+                    _PROTECTED_RECORDING_PATHS.discard(staging.resolve())
+            temp_input.unlink(missing_ok=True)
+            raise
         manager.add_log(f"[Upload] Received video: {safe_filename}. Queued for 9:16 conversion...")
         return {
             "status": "ok",
@@ -2935,6 +2953,7 @@ class BurnClipRequest(BaseModel):
     clip_url: str
     include_headline: bool = True
     include_subtitles: bool = True
+    caption_style: Literal["white", "yellow", "large"] = "white"
 
 
 @app.post("/api/clips/burn")
@@ -2951,7 +2970,7 @@ def api_burn_clip(req: BurnClipRequest, user: dict = Depends(get_current_user)):
     out_name = f"{mp4_path.stem}_captioned_{secrets.token_hex(3)}.mp4"
     out_path = exports_dir / out_name
 
-    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline)
+    ok, msg = burn_clip_overlays(mp4_path, out_path, srt_path=srt_file, headline=headline, caption_style=req.caption_style)
     if not ok:
         raise HTTPException(status_code=500, detail=msg)
 
@@ -3148,10 +3167,10 @@ class AITestRequest(BaseModel):
     provider: Optional[str] = None
     api_link: Optional[str] = None
     gemini_api_key: Optional[str] = None
-    gemini_model: Optional[str] = "gemini-1.5-flash"
-    local_host: Optional[str] = "http://127.0.0.1:11434"
-    local_model: Optional[str] = "gemma2:9b"
-    api_endpoint: Optional[str] = "https://api.openai.com/v1"
+    gemini_model: Optional[str] = None
+    local_host: Optional[str] = None
+    local_model: Optional[str] = None
+    api_endpoint: Optional[str] = None
     api_key: Optional[str] = None
     model: Optional[str] = None
 

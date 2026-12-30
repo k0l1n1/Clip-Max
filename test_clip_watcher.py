@@ -8,8 +8,8 @@ Test suite for clip-watcher components:
 5. End-to-end clip generation on synthetic media.
 """
 
-import tempfile
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -293,8 +293,8 @@ class TestStreamResolutionAndShutdown(unittest.TestCase):
             self.assertGreater(cuts[0].stat().st_size, 1024)
 
     def test_youtube_chat_listener_interruptable_false(self):
-        import types
         import sys as _sys
+        import types
         calls = {}
 
         class FakeChat:
