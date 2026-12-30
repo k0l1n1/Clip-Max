@@ -157,3 +157,10 @@ def test_finished_recording_visible_in_sessions_without_clips(client):
     matched = [s for s in status["sessions"] if s["streamer"] == "IShowSpeed"]
     assert len(matched) == 1
     assert matched[0]["recording_url"] == f"/rec/user_{user['id']}/{rec_file.name}"
+
+
+def test_low_space_prevents_upload(client, monkeypatch):
+    monkeypatch.setattr(server.shutil, "disk_usage", lambda _: Mock(free=1024))
+    response = client.post("/api/upload-video", files={"file": ("test.mp4", b"123", "video/mp4")})
+    assert response.status_code == 507
+    assert not list(server.REC_DIR.rglob("upload_*"))

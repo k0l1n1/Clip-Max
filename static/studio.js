@@ -511,7 +511,7 @@
             class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
             <div class="flex items-center gap-2.5 overflow-hidden">
               <div class="relative shrink-0">
-                <img src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
+                <img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
                   class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
                 ${c.is_recording ? `
                   <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
@@ -957,7 +957,16 @@
     let modalParsedSubs = [];
     let modalLooping = false;
 
+    const previews = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const video = entry.target;
+        video.src = video.dataset.src;
+        previews.unobserve(video);
+      }
+    }, {rootMargin: '250px'});
     function renderAllVideosView() {
+      previews.disconnect();
       const container = document.getElementById('all-sessions-container');
       if (!container) return;
 
@@ -979,7 +988,7 @@
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
                    onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0]?.url || '')}, ${handlerArgument(session.recording_url ? '' : session.clips[0]?.srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0]?.headline || session.title)})">
-                <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                <img loading="lazy" decoding="async" src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
@@ -1023,7 +1032,7 @@
                 class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
-                <video src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
+                <video data-src="${escapeHtml(c.url)}" playsinline muted preload="metadata" class="w-full h-full object-contain pointer-events-none"></video>
 
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
@@ -1058,6 +1067,7 @@
         </div>
         </div>
       `).join('');
+      container.querySelectorAll('video[data-src]').forEach(video => previews.observe(video));
     }
 
     // Modal Review Controls
@@ -1662,7 +1672,7 @@
         const data = await res.json();
         const st = data.stats;
         if (st) {
-          note.textContent = `Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
+          note.textContent = `Free: ${st.free_mb} MB • Clips: ${st.clips_mb} MB • Raw recordings: ${st.recordings_mb} MB • Trash: ${st.trash_mb} MB (Auto-clean: ${st.retention_rec_hours}h rec / ${st.retention_trash_days}d trash).`;
         }
       } catch (err) {}
     }
@@ -1881,7 +1891,7 @@
       initChart();
       pollStatus();
       if (!statusPollHandle) {
-        statusPollHandle = setInterval(() => { if (!polling) pollStatus(); }, 1500);
+        statusPollHandle = setInterval(() => { if (!document.hidden && !polling) pollStatus(); }, 1500);
       }
     });
 

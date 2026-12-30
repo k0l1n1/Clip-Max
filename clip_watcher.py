@@ -21,6 +21,7 @@ import argparse
 import collections
 import datetime
 import json
+import os
 import queue
 import re
 import shutil
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -591,6 +593,25 @@ class SpikeDetector:
 _WHISPER_LOCK = threading.Lock()
 
 
+@lru_cache(maxsize=1)
+def nvenc_available():
+    """Probe a real encode once. Some FFmpeg builds list NVENC on hosts without a GPU."""
+    try:
+        result = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                                 "color=s=1080x1920", "-frames:v", "1", "-c:v", "h264_nvenc",
+                                 "-f", "null", "-"], capture_output=True, timeout=8)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def encoder_args(quality=22):
+    if os.getenv("CLIP_MAX_ENCODER") == "nvenc" and nvenc_available():
+        return ["-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4",
+                "-rc", "vbr", "-cq", str(quality), "-b:v", "0"]
+    return ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", str(quality)]
+
+
 def build_vertical_filter_complex(layout: str = "blur") -> str:
     """
     Returns the FFmpeg filter_complex string for 1080x1920 9:16 vertical output.
@@ -747,10 +768,7 @@ class ClipProcessor:
             "-filter_complex", filter_complex,
             "-map", "[v]",
             "-map", "0:a?",
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-preset", "fast",
-            "-crf", "22",
+            *encoder_args(),
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
@@ -876,7 +894,7 @@ def burn_clip_overlays(
             "ffmpeg", "-y",
             "-i", str(mp4_path.resolve()),
             "-vf", ",".join(vf_parts),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+            *encoder_args(),
             "-c:a", "copy",
             "-movflags", "+faststart",
             "-f", "mp4",
@@ -977,7 +995,7 @@ def trim_clip_file(
         "-ss", f"{start_sec:.2f}",
         "-to", f"{end_sec:.2f}",
         "-i", str(mp4_path.resolve()),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+        *encoder_args(),
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",
         "-f", "mp4",

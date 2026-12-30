@@ -65,6 +65,7 @@ from clip_watcher import (
     YouTubeChatListener,
     build_vertical_filter_complex,
     burn_clip_overlays,
+    encoder_args,
     find_streamlink_base_cmd,
     probe_media_duration,
     resolve_stream_target,
@@ -1233,6 +1234,9 @@ class CreatorSession:
                 return True, f"Recording already running for {self.name}"
 
             self.retry_at = 0.0
+            if shutil.disk_usage(self.manager.rec_dir).free < 256 * 1024**2:
+                self.is_running = False
+                return False, "Less than 256 MB free for recordings."
             self.retry_count = 0
             self.youtube_video_id = None
             self.min_messages = min_messages
@@ -1442,7 +1446,7 @@ class CreatorSession:
             "-i", str(source_rec),
             "-filter_complex", filter_complex,
             "-map", "[v]", "-map", "0:a?",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
+            *encoder_args(),
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
             "-f", "mp4",
@@ -2359,6 +2363,7 @@ def get_user_storage_stats(user_id: int) -> dict:
     rec_bytes = _dir_size_bytes(user_rec)
     mb = 1024 * 1024
     return {
+        "free_mb": shutil.disk_usage(user_rec).free // mb,
         "clips_mb": round(active_clips_bytes / mb, 2),
         "recordings_mb": round(rec_bytes / mb, 2),
         "trash_mb": round(trash_bytes / mb, 2),
@@ -2490,8 +2495,8 @@ def submit_media_job(user_id: int, label: str, fn) -> str:
             "created_at": now,
             "updated_at": now,
         }
-        # Keep only the 30 most recent jobs per user
-        user_jobs = sorted([j for j in _MEDIA_JOBS.values() if j["user_id"] == int(user_id)], key=lambda x: x["created_at"])
+        # Never evict a queued or running task.
+        user_jobs = sorted([j for j in _MEDIA_JOBS.values() if j["user_id"] == int(user_id) and j["status"] in ("done", "warning", "error")], key=lambda x: x["created_at"])
         for old in user_jobs[:-30]:
             _MEDIA_JOBS.pop(old["id"], None)
 
@@ -2733,6 +2738,8 @@ async def api_upload_video(
         if file.size and file.size > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Video exceeds 250 MB upload limit.")
 
+        if shutil.disk_usage(manager.rec_dir).free < (file.size or 0) + 256 * 1024**2:
+            raise HTTPException(status_code=507, detail="Insufficient free disk space for conversion.")
         target_dir = (manager.clips_dir / clean_creator).resolve()
         if manager.clips_dir.resolve() not in target_dir.parents:
             raise HTTPException(status_code=400, detail="Invalid creator folder path.")
@@ -2744,6 +2751,8 @@ async def api_upload_video(
         temp_input = manager.rec_dir / f"upload_{timestamp}_{safe_filename}"
 
         total_bytes = 0
+        with _PROTECTED_RECORDINGS_LOCK:
+            _PROTECTED_RECORDING_PATHS.add(temp_input.resolve())
         try:
             with open(temp_input, "wb") as f:
                 while True:
@@ -2757,77 +2766,93 @@ async def api_upload_video(
             if total_bytes == 0:
                 raise HTTPException(status_code=400, detail="The uploaded file is empty.")
         except BaseException:
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
             if temp_input.exists():
                 temp_input.unlink(missing_ok=True)
             raise
 
-        target_dir.mkdir(parents=True, exist_ok=True)
-        with manager.lock:
-            if not any(k.lower() == clean_creator.lower() for k in manager.creators):
-                manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
+        staging = None
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            with manager.lock:
+                if not any(k.lower() == clean_creator.lower() for k in manager.creators):
+                    manager.add_creator(name=clean_creator, handle=clean_creator, platform="upload")
 
-        base_stem = safe_filename.rsplit(".", 1)[0]
-        out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
-        staging = manager.rec_dir / f"encoding_{timestamp}.mp4.tmp"
-        out_clip_path = target_dir / out_clip_name
-        out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
+            base_stem = safe_filename.rsplit(".", 1)[0]
+            out_clip_name = f"{base_stem}_{timestamp}_9_16_{layout}.mp4"
+            staging = manager.rec_dir / f"encoding_{timestamp}.mp4.tmp"
+            out_clip_path = target_dir / out_clip_name
+            out_srt_path = target_dir / f"{out_clip_name.rsplit('.', 1)[0]}.srt"
 
-        def process_upload(progress_cb=None):
-            try:
-                if progress_cb:
-                    progress_cb(30, f"Encoding 9:16 ({layout}) video...")
-                manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
-                seek = []
-                filter_complex = build_vertical_filter_complex(layout)
-                if highlight or face_crop:
-                    duration = probe_media_duration(temp_input)
-                    if not duration or duration > 7200:
-                        raise ValueError("Upload analysis needs a readable video up to two hours.")
-                    start = loudest_window(temp_input, duration) if highlight else 0
-                    if highlight:
-                        seek = ["-ss", str(start), "-t", "30"]
-                    if face_crop:
-                        filter_complex = face_filter(temp_input, start, min(30, duration) if highlight else duration)
-                cmd = [
-                    "ffmpeg", "-y", *seek, "-i", str(temp_input),
-                    "-filter_complex", filter_complex,
-                    "-map", "[v]", "-map", "0:a?",
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "22",
-                    "-c:a", "aac", "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    "-f", "mp4",
-                    str(staging),
-                ]
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                if res.returncode == 0 and staging.exists():
-                    staging.replace(out_clip_path)
-                    manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
-                    try:
-                        if progress_cb:
-                            progress_cb(70, "Transcribing subtitles (Whisper)...")
-                        from whisper.utils import get_writer
-                        manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
-                        with _WHISPER_LOCK:
-                            model = _get_whisper_model(whisper_model)
-                            transcription = model.transcribe(str(out_clip_path))
-                            writer = get_writer("srt", str(out_srt_path.parent))
-                            writer(transcription, str(out_clip_path))
-                        manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
-                        if progress_cb:
-                            progress_cb(90, "Generating viral headline...")
-                        generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
-                    except Exception as e:
-                        manager.add_log(f"Caption or title generation failed: {e}")
-                        return "Video saved. Caption or title generation failed."
-                else:
-                    manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
-                    raise RuntimeError("Video conversion failed. Check the source file and FFmpeg log.")
-            finally:
-                staging.unlink(missing_ok=True)
-                if temp_input.exists():
-                    temp_input.unlink(missing_ok=True)
+            def process_upload(progress_cb=None):
+                try:
+                    if progress_cb:
+                        progress_cb(30, f"Encoding 9:16 ({layout}) video...")
+                    manager.add_log(f"[Upload] Processing video '{safe_filename}' into 9:16 vertical short (layout={layout})...")
+                    seek = []
+                    filter_complex = build_vertical_filter_complex(layout)
+                    if highlight or face_crop:
+                        duration = probe_media_duration(temp_input)
+                        if not duration or duration > 7200:
+                            raise ValueError("Upload analysis needs a readable video up to two hours.")
+                        start = loudest_window(temp_input, duration) if highlight else 0
+                        if highlight:
+                            seek = ["-ss", str(start), "-t", "30"]
+                        if face_crop:
+                            filter_complex = face_filter(temp_input, start, min(30, duration) if highlight else duration)
+                    cmd = [
+                        "ffmpeg", "-y", *seek, "-i", str(temp_input),
+                        "-filter_complex", filter_complex,
+                        "-map", "[v]", "-map", "0:a?",
+                        *encoder_args(),
+                        "-c:a", "aac", "-b:a", "128k",
+                        "-movflags", "+faststart",
+                        "-f", "mp4",
+                        str(staging),
+                    ]
+                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    if res.returncode == 0 and staging.exists():
+                        staging.replace(out_clip_path)
+                        manager.add_log(f"[Upload] Generated 9:16 video: {out_clip_name} ({out_clip_path.stat().st_size / (1024*1024):.2f} MB)")
+                        try:
+                            if progress_cb:
+                                progress_cb(70, "Transcribing subtitles (Whisper)...")
+                            from whisper.utils import get_writer
+                            manager.add_log(f"[Whisper] Transcribing subtitles ({whisper_model})...")
+                            with _WHISPER_LOCK:
+                                model = _get_whisper_model(whisper_model)
+                                transcription = model.transcribe(str(out_clip_path))
+                                writer = get_writer("srt", str(out_srt_path.parent))
+                                writer(transcription, str(out_clip_path))
+                            manager.add_log(f"[Whisper] Subtitles created: {out_srt_path.name}")
+                            if progress_cb:
+                                progress_cb(90, "Generating viral headline...")
+                            generate_eye_catching_title(clean_creator, out_clip_path.stem, out_srt_path, user_id=user["id"], allow_ai=True)
+                        except Exception as e:
+                            manager.add_log(f"Caption or title generation failed: {e}")
+                            return "Video saved. Caption or title generation failed."
+                    else:
+                        manager.add_log(f"FFmpeg error on upload: {res.stderr[-200:].decode('utf-8', errors='ignore')}")
+                        raise RuntimeError("Video conversion failed. Check the source file and FFmpeg log.")
+                finally:
+                    with _PROTECTED_RECORDINGS_LOCK:
+                        _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
+                        _PROTECTED_RECORDING_PATHS.discard(staging.resolve())
+                    staging.unlink(missing_ok=True)
+                    if temp_input.exists():
+                        temp_input.unlink(missing_ok=True)
 
-        job_id = submit_media_job(user["id"], f"Upload: {safe_filename}", process_upload)
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.add(staging.resolve())
+            job_id = submit_media_job(user["id"], f"Upload: {safe_filename}", process_upload)
+        except BaseException:
+            with _PROTECTED_RECORDINGS_LOCK:
+                _PROTECTED_RECORDING_PATHS.discard(temp_input.resolve())
+                if staging:
+                    _PROTECTED_RECORDING_PATHS.discard(staging.resolve())
+            temp_input.unlink(missing_ok=True)
+            raise
         manager.add_log(f"[Upload] Received video: {safe_filename}. Queued for 9:16 conversion...")
         return {
             "status": "ok",
