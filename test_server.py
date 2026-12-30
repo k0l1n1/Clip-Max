@@ -193,3 +193,36 @@ def test_delete_session_trashes_recordings_and_clears_live_badge(client):
     restore = client.post(f"/api/trash/restore/{trash_items[0]['trash_id']}")
     assert restore.status_code == 200
     assert rec_file.exists()
+
+
+def test_scheduled_start_runs_once_and_can_be_cancelled(client, monkeypatch):
+    import time
+
+    manager = server.get_user_manager(server._get_default_user()["id"])
+    start = Mock(return_value=(True, "ok", {}))
+    monkeypatch.setattr(manager, "start", start)
+    at = time.time() + 120
+    plan = {"at": at, "target": "twitch.tv/example"}
+    assert client.post("/api/schedule", json=plan).status_code == 200
+    assert client.post("/api/schedule", json=plan).status_code == 409
+    assert client.post("/api/schedule/cancel").status_code == 200
+    manager.run_due_recording(at)
+    start.assert_not_called()
+    assert client.post("/api/schedule", json=plan).status_code == 200
+    manager.run_due_recording(at - 1)
+    start.assert_not_called()
+    manager.run_due_recording(at)
+    manager.run_due_recording(at + 1)
+    start.assert_called_once()
+    assert start.call_args.kwargs["target"] == plan["target"]
+
+
+def test_recordings_are_grouped_by_exact_owner(client):
+    mgr = server.get_user_manager(server._get_default_user()["id"])
+    for stem in ("KaiCenat_20261230_120000", "KaiCenat_fan_20261230_120001",
+                 "upload_20261230_124500_abc123def0_input"):
+        (mgr.rec_dir / (stem + ".mp4")).write_bytes(bytes(110000))
+    sessions = client.get("/api/status").json()["sessions"]
+    assert {s["streamer"] for s in sessions} == {"KaiCenat", "KaiCenat_fan"}
+    for session in sessions:
+        assert session["recording_url"].split("/")[-1].startswith(session["streamer"] + "_2026")

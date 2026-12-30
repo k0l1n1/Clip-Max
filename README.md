@@ -4,6 +4,27 @@
 
 ---
 
+## Studio quick start
+
+Install Python 3.10 or later, FFmpeg and FFprobe on your PATH. Use an isolated environment in a writable folder. On Windows, activate it with `.venv\Scripts\activate`.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python server.py
+```
+
+Open http://127.0.0.1:8000 in a browser with H.264 playback. Keep this local studio on loopback. Back up the database and media before updating. The downloadable portable ZIP includes the launchers and source. It requires Python and FFmpeg.
+
+- **Watch** a Twitch handle, Twitch link, YouTube watch link or YouTube live channel. Kick supports manual recording. Use Options to schedule one future start within 30 days. Keep the server running. Restarting clears the schedule. Stop manually to finish early. After a captured stream drops, reconnects start separate segments with delays of 5, 15 and 45 seconds.
+- **Upload** up to six videos per batch, each up to 250 MB. The upload rate limit is six files per minute. By default the studio converts each whole video. Options can select a 30-second window around the loudest passage. Optional face crop uses sampled frontal faces and centers the crop if it finds none. Install it with `python -m pip install -r requirements-face.txt`. It overrides the upload layout. Analysis supports videos up to two hours.
+- **Review** in Sessions. Search by creator, title, file or collection. Use the star for favorites. Drag either trim handle or enter times, then save a new clip. Use Space to play or pause, left/right to seek five seconds, F for fullscreen and Escape to close. These shortcuts work outside form controls.
+- **Export** with a caption style, text watermark and quality level. The original download remains unchanged. Quality & branding also saves a collection name and imports or exports non-secret preferences. Favorites, collections and preferences stay in the current browser profile and origin. Settings backups omit keys, media and collections.
+- **Recover** an interrupted recording before retention cleanup. Stop the server and back up the media, then run `python recover.py "/path/to/recording.ts"`. It attempts to remux a closed MPEG-TS capture into an adjacent MP4 without modifying the source or replacing existing output. The destination filesystem must support hard links.
+- **Tune** with `CLIP_MAX_ENCODER=nvenc` for an NVIDIA encoder probe and software fallback. Set `CLIP_MAX_JSON_LOGS=1` for JSON studio events on stdout. Logs can include filenames and stream names. Monitor free space in Trash. The 256 MB starting reserve does not guarantee enough space for a long stream.
+- **Package** from a clean Git checkout with `python checks/package.py`. It archives the committed runtime files into a versioned ZIP in `dist/`. Keep development files, recordings, databases and keys out of releases.
+
 ## ✨ What Clip Max Does
 
 ### 1. Autonomous Live Stream Monitoring & Spike Detection
@@ -161,13 +182,15 @@ python -m pip install pytest httpx
 python -m pytest -q
 ```
 
-To run the end-to-end HTTP integration suite, start a disposable studio instance from a separate checkout and run:
+Run these isolated checks from the repository root with Bash and Chrome or a Chromium build with H.264 support.
 
 ```bash
-python test_api_integration.py
+python -m pip install playwright
+bash checks/api.sh
+python checks/studio.py
 ```
 
-Set `CLIP_MAX_TEST_URL` if testing on a non-default port (these checks create temporary accounts/creators and exercise cleanup and deletion endpoints).
+The API runner substitutes a local FFmpeg source for Streamlink and disables network chat. The browser check generates a test video, checks the editor and simulates missing Whisper. Live platforms, speech recognition, hardware encoding and external providers need their own integration tests. The raw `test_api_integration.py` script creates and deletes data. Only point it at a disposable instance.
 
 ### Updating Frontend Assets
 Edit `static/index.html`, `static/studio.css`, and `static/studio.js`. After changing Tailwind utility classes or frontend dependencies, rebuild and check `static/vendor/`:

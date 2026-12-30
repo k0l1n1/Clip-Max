@@ -151,3 +151,29 @@ def test_interrupted_capture_retries_then_honors_stop(studio):
     session.tick(126)
     assert not session.is_running
     assert server.StreamRecorder.call_count == 2
+
+
+def test_parallel_recordings_report_independent_timers(studio):
+    recorders = [Mock(), Mock()]
+    server.StreamRecorder.side_effect = recorders
+    for name, recorder, elapsed in zip(("alpha", "beta"), recorders, (42, 17)):
+        recorder.get_elapsed_stream_time.return_value = elapsed
+        assert studio.start(name)[0]
+    creators = studio.get_status()["creators"]
+    assert {c["name"]: c["elapsed_seconds"] for c in creators if c["is_recording"]} == {"alpha": 42, "beta": 17}
+    assert studio.control("stop", "alpha")[0]
+    assert studio.sessions["beta"].is_running
+    recorders[1].stop.assert_not_called()
+
+
+def test_recorder_clock_excludes_connection_time(tmp_path, monkeypatch):
+    from clip_watcher import StreamRecorder
+
+    recorder = StreamRecorder(resolve_stream_target("example"), rec_dir=tmp_path)
+    recorder.start_time = 100
+    monkeypatch.setattr(server.time, "time", lambda: 110)
+    assert recorder.get_elapsed_stream_time() == 0
+    recorder.rec_path.write_bytes(b"first packet")
+    assert recorder.get_elapsed_stream_time() == 0
+    monkeypatch.setattr(server.time, "time", lambda: 113)
+    assert recorder.get_elapsed_stream_time() == 3

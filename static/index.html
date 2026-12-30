@@ -166,7 +166,7 @@
             <div class="flex items-center gap-2 flex-wrap">
               
               <!-- Upload Video Button -->
-              <input type="file" id="file-uploader" accept="video/*" class="hidden" onchange="handleFileUpload(event)" />
+              <input type="file" multiple id="file-uploader" accept="video/*" class="hidden" onchange="handleFileUpload(event)" />
               <button onclick="document.getElementById('file-uploader').click()"
                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer">
                 <span>Upload Video</span>
@@ -238,6 +238,11 @@
               <button onclick="openGeminiModal()" class="mt-2 w-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 hover:text-white rounded py-1 px-2 text-[11px] font-medium transition cursor-pointer">
                 Configure Key &rarr;
               </button>
+            </div>
+            <div class="schedule-bar">
+              <input type="datetime-local" aria-label="Recording start in local time" id="record-at">
+              <button id="schedule-start" onclick="scheduleStart()">Schedule start</button>
+              <span id="scheduled-note">One start per workspace. Keep the server running.</span>
             </div>
           </div>
 
@@ -592,6 +597,18 @@
 
       </div>
 
+      <div class="library-tools">
+        <input id="library-search" type="search" aria-label="Search library" placeholder="Find a creator, title or filename" />
+        <select id="library-filter" aria-label="Filter library">
+          <option value="all">All clips</option><option value="star">Favorites</option>
+          <option value="subs">With captions</option><option value="recordings">Full recordings</option>
+        </select>
+        <select id="library-sort" aria-label="Sort clips">
+          <option value="recent">Newest first</option><option value="old">Oldest first</option>
+          <option value="size">Largest first</option>
+        </select>
+        <output id="library-total" aria-live="polite"></output>
+      </div>
       <!-- Recorded Sessions & Clips List -->
       <div id="all-sessions-container" class="space-y-6 pb-12">
         <!-- Rendered dynamically -->
@@ -684,6 +701,16 @@
             <option value="off">Off</option>
           </select>
         </label>
+        <details class="export-settings"><summary>Quality &amp; branding</summary>
+          <label>Quality<select id="export-quality">
+            <option value="standard">Balanced</option><option value="high">High</option>
+            <option value="compact">Compact</option></select></label>
+          <label>Watermark<input id="watermark" maxlength="32" placeholder="@yourchannel"></label>
+          <label>Collection<input id="collection" maxlength="32" placeholder="Optional group" onchange="saveCollection()"></label>
+          <button type="button" onclick="backupPreferences()">Save settings</button>
+          <button type="button" onclick="document.getElementById('restore-options').click()">Load settings</button>
+          <input hidden type="file" id="restore-options" accept=".json" onchange="loadPreferences(this)">
+        </details>
         <div class="cut-range">
           <input type="range" id="cut-start" step="0.001" min="0" aria-label="Trim start" />
           <input type="range" id="cut-end" step="0.001" min="0" aria-label="Trim end" />

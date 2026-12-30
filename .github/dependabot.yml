@@ -1,10 +1,16 @@
 version: 2
 updates:
   - package-ecosystem: pip
+    ignore:
+      - dependency-name: opencv-python-headless
+        versions: [">=5"]  # Requires CascadeClassifier from OpenCV 4.
     directory: /
     schedule:
       interval: weekly
   - package-ecosystem: npm
+    ignore:
+      - dependency-name: tailwindcss
+        versions: [">=4"]  # package.json build script uses Tailwind v3 CLI flags.
     directory: /
     schedule:
       interval: weekly

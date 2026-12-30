@@ -219,10 +219,14 @@
 
     // Video File Upload Support (Drag & Drop or File Picker)
     async function handleFileUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
+      const files = Array.from(event.target.files);
       event.target.value = "";
-      uploadVideoFile(file);
+      await uploadBatch(files);
+    }
+
+    async function uploadBatch(files) {
+      if (files.length > 6) return showToast("Select up to six videos per batch.", "warning");
+      for (const file of files) await uploadVideoFile(file);
     }
 
     async function uploadVideoFile(file) {
@@ -275,7 +279,7 @@
       dropZone.addEventListener('drop', (e) => {
         const dt = e.dataTransfer;
         const files = dt.files;
-        if (files.length > 0) uploadVideoFile(files[0]);
+        uploadBatch(Array.from(files));
       });
     }
 
@@ -350,7 +354,35 @@
       }).join('');
     }
 
+    let pendingStart = false;
+    async function scheduleStart() {
+      const at = document.getElementById('record-at').valueAsNumber;
+      const view = currentView === 'ALL' ? 'all' : 'home';
+      const target = document.getElementById(view + '-input-link').value.trim()
+        || document.getElementById(view + '-select-creator').value;
+      if (!pendingStart && (!target || !Number.isFinite(at))) {
+        return showToast('Choose a channel and a local start time.', 'warning');
+      }
+      try {
+        const result = pendingStart ? await postAction('/api/schedule/cancel', {}) :
+          await postAction('/api/schedule', {
+            at: new Date(document.getElementById('record-at').value).getTime() / 1000, target,
+            min_messages: document.getElementById('home-opt-min').valueAsNumber,
+            quality: document.getElementById('home-opt-quality').value,
+            whisper_model: document.getElementById('home-opt-model').value,
+            layout: document.getElementById('home-opt-layout').value
+          });
+        showToast(result.message, 'info');
+        pollStatus();
+      } catch (error) { reportError(error); }
+    }
     function updateUI(data) {
+      pendingStart = Boolean(data.scheduled);
+      document.getElementById('record-at').hidden = pendingStart;
+      document.getElementById('schedule-start').textContent = pendingStart ? 'Cancel start' : 'Schedule start';
+      document.getElementById('scheduled-note').textContent = pendingStart ?
+        data.scheduled.target + ' · ' + new Date(data.scheduled.at * 1000).toLocaleString() :
+        'One start per workspace. Keep the server running.';
       allClipsData = data.clips || [];
       allCreatorsData = data.creators || [];
       const sessions = data.sessions || [];
@@ -388,12 +420,12 @@
       const isCurRecording = Boolean(curCreatorObj?.is_recording);
       const elapsed = curCreatorObj?.elapsed_seconds || 0;
       for (const id of ['btn-custom-rec-start', 'btn-manual-clip-streamer']) {
-        document.getElementById(id).disabled = !isCurRecording;
+        document.getElementById(id).disabled = !isCurRecording || curCreatorObj.buffering;
       }
       if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
-      if (curCreatorObj?.reconnecting) {
-        streamerPill.textContent = 'Reconnecting…';
+      if (curCreatorObj?.reconnecting || curCreatorObj?.buffering) {
+        streamerPill.textContent = curCreatorObj.reconnecting ? 'Reconnecting…' : 'Buffering…';
         btnStart.classList.add('hidden');
         btnStop.classList.remove('hidden');
         timer.textContent = '—';
@@ -808,29 +840,29 @@
       placeholder.textContent = 'Choose a saved clip to preview it.';
       if (!t) return;
 
-      const isYt = t.includes("youtube.com") || t.includes("youtu.be");
-      const isKick = t.includes("kick.com");
-
-      if (isYt) {
-        let vidId = null;
-        const m1 = t.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
-        const m2 = t.match(/(?:youtu\.be\/|\/live\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
-        if (m1) vidId = m1[1];
-        else if (m2) vidId = m2[1];
-
-        if (!vidId) {
-          placeholder.textContent = 'Paste a YouTube watch link in the studio to preview this live stream.';
+      let url;
+      try {
+        url = new URL(t.includes('://') ? t : t.includes('/') ? 'https://' + t : 'https://twitch.tv/' + t);
+      } catch { return; }
+      const host = url.hostname.replace(/^www\./, '');
+      const path = url.pathname.split('/').filter(Boolean);
+      if (['youtube.com','m.youtube.com','youtu.be'].includes(host)) {
+        const id = host === 'youtu.be' ? path[0] : url.searchParams.get('v') || path[1];
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(id || '')) {
+          placeholder.textContent = 'Paste a YouTube watch link to preview this live stream.';
           return;
         }
-        if (vidId) {
-          frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
-        }
-      } else if (isKick) {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').replace(/[@#]/g, '');
-        frame.src = `https://player.kick.com/${clean}`;
+        frame.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) + '?autoplay=1';
       } else {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').replace(/[@#]/g, '');
-        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean.split(/[/?#]/)[0])}&parent=${location.hostname}&muted=true`;
+        const channel = (path[0] || '').replace(/^@/, '');
+        if (!/^[a-zA-Z0-9_-]{1,40}$/.test(channel)) return;
+        if (host === 'kick.com') {
+          frame.src = 'https://player.kick.com/' + encodeURIComponent(channel);
+        } else if (host === 'twitch.tv') {
+          frame.src = 'https://player.twitch.tv/?' + new URLSearchParams({
+            channel, parent: location.hostname, muted: 'true'
+          });
+        } else return;
       }
 
       placeholder.classList.add('hidden');
@@ -913,7 +945,6 @@
       const lower = streamer.toLowerCase();
       allSessionsData = allSessionsData.filter(s => (s.streamer || '').toLowerCase() !== lower);
       allClipsData = allClipsData.filter(c => (c.streamer || '').toLowerCase() !== lower);
-      lastClipsSignature = '';
       renderClipsList();
       renderAllVideosView();
       return moveToTrash('/api/videos/delete-session', {streamer});
@@ -981,6 +1012,7 @@
       const container = document.getElementById('all-sessions-container');
       if (!container) return;
 
+      document.getElementById('library-total').textContent = '';
       if (!allSessionsData || allSessionsData.length === 0) {
         container.innerHTML = `
           <div class="text-center py-16 glass-card rounded-2xl border border-white/10">
@@ -991,7 +1023,12 @@
         return;
       }
 
-      container.innerHTML = allSessionsData.map(session => `
+      const matches = filteredSessions();
+      if (!matches.length) {
+        container.innerHTML = '<p class="text-sm text-neutral-400">No matches. Try another filter or search.</p>';
+        return;
+      }
+      container.innerHTML = matches.map(session => `
         <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
           
           <!-- Session Header Card (Cinematic Studio Header) -->
@@ -1066,7 +1103,7 @@
                   </div>
                 </div>
 
-                <!-- Hover Delete Single Video Button -->
+                <button class="star-clip" aria-label="Favorite clip" aria-pressed="${marked(c.url)}" onclick="event.stopPropagation(); toggleFavorite(${handlerArgument(c.url)})">★</button>
                 <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
@@ -1086,6 +1123,7 @@
 
     async function openReviewModal(videoUrl, srtUrl, headline) {
       currentModalVideoUrl = videoUrl;
+      document.getElementById('collection').value = localStorage.getItem('collection:' + videoUrl) || '';
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
       const title = document.getElementById('modal-review-title');
@@ -1273,6 +1311,8 @@
           body: JSON.stringify({
             clip_url: currentModalVideoUrl,
             include_headline: true,
+            quality: document.getElementById('export-quality').value,
+            watermark: document.getElementById('watermark').value,
             include_subtitles: document.getElementById('caption-style').value !== 'off',
             caption_style: document.getElementById('caption-style').value === 'off'
               ? 'white' : document.getElementById('caption-style').value
@@ -1924,3 +1964,96 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') toggleNavigation(false);
 });
 matchMedia('(max-width: 960px)').addEventListener('change', () => toggleNavigation(false));
+
+const librarySearch = document.getElementById('library-search');
+const libraryFilter = document.getElementById('library-filter');
+const librarySort = document.getElementById('library-sort');
+librarySearch.oninput = libraryFilter.onchange = librarySort.onchange = renderAllVideosView;
+function marked(url) {
+  return localStorage.getItem('favorite:' + url) === '1';
+}
+function toggleFavorite(url) {
+  if (marked(url)) localStorage.removeItem('favorite:' + url);
+  else localStorage.setItem('favorite:' + url, '1');
+  renderAllVideosView();
+}
+function saveCollection() {
+  const group = document.getElementById('collection').value.trim();
+  if (group) localStorage.setItem('collection:' + currentModalVideoUrl, group);
+  else localStorage.removeItem('collection:' + currentModalVideoUrl);
+  renderAllVideosView();
+}
+function filteredSessions() {
+  const query = librarySearch.value.trim().toLowerCase();
+  const mode = libraryFilter.value;
+  const group = c => localStorage.getItem('collection:' + c.url) || '';
+  const groups = new Set(allSessionsData.flatMap(s => s.clips.map(group)).filter(Boolean));
+  for (const opt of libraryFilter.querySelectorAll('[data-group]')) opt.remove();
+  for (const name of [...groups].sort()) {
+    const opt = new Option('Collection · ' + name, 'group:' + name);
+    opt.dataset.group = 'true';
+    libraryFilter.add(opt);
+  }
+  if (mode.startsWith('group:') && groups.has(mode.slice(6))) libraryFilter.value = mode;
+  const score = c => librarySort.value === 'size' ? c.size_mb :
+    librarySort.value === 'old' ? -c.modified : c.modified;
+  const sessions = allSessionsData.map(session => {
+    const clips = session.clips.filter(c => {
+      if (libraryFilter.value.startsWith('group:') && group(c) !== libraryFilter.value.slice(6)) return false;
+      if (mode === 'star' && !marked(c.url)) return false;
+      if (mode === 'subs' && !c.has_srt) return false;
+      if (mode === 'recordings') return false;
+      return [session.streamer, c.name, c.headline, group(c)].join(' ').toLowerCase().includes(query);
+    }).sort((a,b) => score(b) - score(a));
+    return {...session, clips, clip_count:clips.length};
+  }).filter(s => s.clips.length || ((mode === 'all' || mode === 'recordings') &&
+    (s.recording_url || (s.is_recording && mode === 'all')) && s.streamer.toLowerCase().includes(query)));
+  const top = s => s.clips.length ? score(s.clips[0]) : -Infinity;
+  sessions.sort((a,b) => top(b) - top(a));
+  const items = sessions.flatMap(s => s.clips);
+  const mb = items.reduce((total,c) => total + c.size_mb, 0);
+  document.getElementById('library-total').textContent =
+    sessions.length + ' sessions · ' + items.length + ' clips · ' + mb.toFixed(1) + ' MB of clips';
+  return sessions;
+}
+
+// Export only non-secret preferences. Never include credentials or studio URLs.
+const preferenceIds = ['home-opt-quality','home-opt-model','home-opt-layout','home-opt-min',
+  'caption-style','export-quality','watermark'];
+function preferences() {
+  return Object.fromEntries(preferenceIds.map(id => [id, document.getElementById(id).value]));
+}
+function applyPreferences(values) {
+  for (const id of preferenceIds) {
+    const field = document.getElementById(id);
+    const value = values[id];
+    if (typeof value !== 'string' || value.length > 32) continue;
+    if (field.options && !Array.from(field.options).some(opt => opt.value === value)) continue;
+    if (id === 'home-opt-min' && !/^(?:[1-9][0-9]?|100)$/.test(value)) continue;
+    field.value = value;
+  }
+}
+function backupPreferences() {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(preferences())], {type:'application/json'}));
+  link.download = 'clip-max-preferences.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+async function loadPreferences(input) {
+  try {
+    if (!input.files.length) return;
+    if (input.files[0].size > 8192) throw Error();
+    const data = JSON.parse(await input.files[0].text());
+    if (!preferenceIds.some(id => typeof data[id] === 'string')) throw Error();
+    applyPreferences(data);
+    localStorage.setItem('studio-options', JSON.stringify(preferences()));
+    showToast('Settings restored.', 'success');
+  } catch { showToast('Choose a Clip Max settings file.', 'warning'); }
+  finally { input.value = ''; }
+}
+try { applyPreferences(JSON.parse(localStorage.getItem('studio-options') || '{}')); }
+catch { /* Defaults remain available if local storage is unavailable. */ }
+for (const id of preferenceIds) document.getElementById(id).addEventListener('change', () => {
+  localStorage.setItem('studio-options', JSON.stringify(preferences()));
+});
