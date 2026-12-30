@@ -1,5 +1,5 @@
 # clip-watcher dependencies (Twitch + YouTube)
-streamlink>=7.0.0
+streamlink>=8.6.3
 openai-whisper>=20231117
 pytchat>=0.5.5
 fastapi>=0.100.0
