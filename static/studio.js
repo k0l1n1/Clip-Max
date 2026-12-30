@@ -23,7 +23,7 @@
               type: 'bar',
               label: 'Messages',
               data: [],
-              backgroundColor: chartColor('bloom'),
+              backgroundColor: chartColor('orchid'),
               borderColor: chartColor('petal'),
               borderWidth: 1,
               borderRadius: 4,
@@ -33,7 +33,7 @@
               type: 'line',
               label: '3m Median',
               data: [],
-              borderColor: chartColor('secondary'),
+              borderColor: chartColor('positive'),
               borderWidth: 2,
               pointRadius: 0,
               fill: false,
@@ -44,7 +44,7 @@
               type: 'line',
               label: 'Threshold',
               data: [],
-              borderColor: chartColor('orchid'),
+              borderColor: chartColor('caution'),
               borderWidth: 2,
               borderDash: [5, 5],
               pointRadius: 0,
@@ -60,14 +60,14 @@
           animation: false,
           scales: {
             x: {
-              grid: { color: chartColor('control') },
-              ticks: { color: chartColor('muted'), font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 }
+              grid: { color: chartColor('raised') },
+              ticks: { color: chartColor('secondary'), font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 7 }
             },
             y: {
               beginAtZero: true,
               suggestedMax: 8,
-              grid: { color: chartColor('control') },
-              ticks: { color: chartColor('muted'), font: { size: 10 }, precision: 0 }
+              grid: { color: chartColor('raised') },
+              ticks: { color: chartColor('secondary'), font: { size: 10 }, precision: 0 }
             }
           },
           plugins: { legend: { display: false } }
@@ -85,7 +85,8 @@
       if (viewName !== 'STREAMER') {
         const zone = document.getElementById(viewName === 'ALL' ? 'all-drop-zone' : 'drop-zone');
         zone.append(document.getElementById('options-drawer'));
-        zone.parentElement.insertBefore(document.getElementById('active-jobs-bar'), zone.nextSibling);
+        const anchor = viewName === 'HOME' ? zone.parentElement : zone;
+        anchor.parentElement.insertBefore(document.getElementById('active-jobs-bar'), anchor.nextSibling);
       }
       if (viewName === 'HOME') activeCreator = null;
       lastCreators = '';
@@ -94,39 +95,50 @@
       const homeBtn = document.getElementById('nav-btn-home');
       const allBtn = document.getElementById('nav-btn-all');
 
-      const activeBtnClass = "w-full nav-selected font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_var(--glow)] transition cursor-pointer";
-      const inactiveBtnClass = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-paper/[0.06] hover:border-paper/10";
+      const homeActiveClass = "w-full nav-selected font-bold px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer shadow-sm";
+      const homeInactiveClass = "w-full bg-panel hover:bg-raised text-copy font-medium px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer border border-paper/[0.06] hover:border-paper/10";
+      const allActiveClass = "w-full nav-selected font-bold px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer shadow-sm";
+      const allInactiveClass = "w-full bg-panel hover:bg-raised text-copy font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-paper/[0.06] hover:border-paper/10";
 
       if (viewName === 'HOME') {
         homeView.classList.remove('hidden');
         streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = activeBtnClass;
-        allBtn.className = inactiveBtnClass;
+        homeBtn.className = homeActiveClass;
+        allBtn.className = allInactiveClass;
       } else if (viewName === 'STREAMER') {
         homeView.classList.add('hidden');
         streamerView.classList.remove('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-paper/[0.06]";
-        allBtn.className = inactiveBtnClass;
+        homeBtn.className = homeInactiveClass;
+        allBtn.className = allInactiveClass;
 
         if (creatorData) {
           setupStreamerProfile(creatorData);
         }
         if (!chartInstance) initChart();
+        const lb = document.getElementById('log-box');
+        if (lb) lb.scrollTop = lb.scrollHeight;
       } else if (viewName === 'ALL') {
         homeView.classList.add('hidden');
         streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
         const allVideosView = document.getElementById('view-all-videos');
         if (allVideosView) allVideosView.classList.remove('hidden');
 
-        homeBtn.className = "w-full bg-panel/80 hover:bg-raised text-secondary hover:text-paper font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-paper/[0.06]";
-        allBtn.className = "w-full nav-selected font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_var(--glow)]";
+        homeBtn.className = homeInactiveClass;
+        allBtn.className = allActiveClass;
         activeCreator = 'ALL';
         renderAllVideosView();
       }
     }
 
     function setupStreamerProfile(c) {
-      if (activeCreator !== c.name) resetPreview();
+      if (activeCreator !== c.name) {
+        resetPreview();
+        if (chartInstance) {
+          chartInstance.data.labels = [];
+          chartInstance.data.datasets.forEach(d => { d.data = []; });
+          chartInstance.update();
+        }
+      }
       activeCreator = c.name;
       document.getElementById('btn-streamer-start').disabled = c.platform === 'upload';
 
@@ -136,7 +148,9 @@
         if (c.is_live) liveBadge.classList.remove('hidden');
         else liveBadge.classList.add('hidden');
       }
-      document.getElementById('streamer-avatar-header').src = c.avatar || `/static/avatars/default.svg`;
+      const headerAvatar = document.getElementById('streamer-avatar-header');
+      headerAvatar.src = c.avatar || `/static/avatars/default.svg`;
+      headerAvatar.alt = `${c.name} avatar`;
       document.getElementById('streamer-platform-header').textContent = (c.platform || 'TWITCH').toUpperCase();
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
@@ -428,7 +442,8 @@
       if (!starting) document.getElementById('btn-streamer-start').disabled = curCreatorObj?.platform === 'upload';
 
       if (curCreatorObj?.reconnecting || curCreatorObj?.buffering) {
-        streamerPill.textContent = curCreatorObj.reconnecting ? 'Reconnecting…' : 'Buffering…';
+        streamerPill.className = "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-well text-caution border border-caution/40";
+        streamerPill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-caution animate-pulse"></span><span>${curCreatorObj.reconnecting ? 'Reconnecting…' : 'Buffering…'}</span>`;
         btnStart.classList.add('hidden');
         btnStop.classList.remove('hidden');
         timer.textContent = '—';
@@ -481,13 +496,14 @@
       }
 
       // 3. Chart update
-      if (data.bucket_history?.length && data.active_creator === activeCreator) {
+      const matchesActiveCreator = activeCreator && (data.active_creator || '').toLowerCase() === activeCreator.toLowerCase();
+      if (data.bucket_history?.length && matchesActiveCreator) {
         if (!chartInstance) initChart();
         if (chartInstance) {
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
           chartInstance.data.datasets[0].data = data.bucket_history.map(b => b.count);
           chartInstance.data.datasets[0].backgroundColor = data.bucket_history.map(b => 
-            b.is_spike ? chartColor('petal') : (b.is_live ? chartColor('accent') : chartColor('bloom'))
+            b.is_spike ? chartColor('caution') : (b.is_live ? chartColor('petal') : chartColor('orchid'))
           );
           chartInstance.data.datasets[1].data = data.bucket_history.map(b => b.median);
           chartInstance.data.datasets[2].data = data.bucket_history.map(b => b.threshold);
@@ -497,7 +513,7 @@
 
       // Live Chat Badge update
       const liveChan = document.getElementById('chat-live-channel');
-      if (liveChan) {
+      if (liveChan && (!activeCreator || matchesActiveCreator)) {
         const plat = (data.platform || 'TWITCH').toUpperCase();
         const target = data.target_name || activeCreator || 'LIVE';
         liveChan.textContent = `${plat}: #${target}`;
@@ -506,8 +522,9 @@
       // 4. Log Box
       const logBox = document.getElementById('log-box');
       if (data.logs && logBox.dataset.signature !== JSON.stringify(data.logs)) {
+        const firstLoad = !logBox.dataset.signature;
+        const stickToEnd = firstLoad || (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24);
         logBox.dataset.signature = JSON.stringify(data.logs);
-        const stickToEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
         logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
         if (stickToEnd) logBox.scrollTop = logBox.scrollHeight;
       }
@@ -542,11 +559,11 @@
           : 'text-secondary hover:text-paper hover:bg-paper/[0.04] border border-transparent';
 
         return `
-          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
-            class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
-            <div class="flex items-center gap-2.5 overflow-hidden">
+          <div class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition group ${activeClass}">
+            <button type="button" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
+              class="flex items-center gap-2.5 flex-1 min-w-0 text-left overflow-hidden cursor-pointer">
               <div class="relative shrink-0">
-                <img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
+                <img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" alt="${escapeHtml(c.name)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
                   class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-danger ring-2 ring-danger animate-pulse' : (c.is_live ? 'border-danger ring-2 ring-danger/40' : 'border-control')}" />
                 ${c.is_recording ? `
                   <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-danger border border-ink rounded-full animate-ping"></span>
@@ -557,7 +574,7 @@
                 ` : '')}
               </div>
               <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
-            </div>
+            </button>
             <div class="flex items-center gap-1.5 shrink-0">
               ${c.is_custom_recording ? `
                 <span class="bg-control text-copy font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-line" title="Custom recording in progress">
@@ -574,8 +591,8 @@
                 </span>
               ` : '')}
               ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-secondary bg-paper/5 border border-paper/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
-              <button onclick="event.stopPropagation(); removeCreator(${handlerArgument(c.name)})"
-                title="Remove creator"
+              <button type="button" onclick="removeCreator(${handlerArgument(c.name)})"
+                title="Remove creator" aria-label="Remove ${escapeHtml(c.name)}"
                 class="opacity-0 group-hover:opacity-100 p-1 hover:text-danger text-muted rounded transition cursor-pointer">
                 <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
@@ -615,7 +632,7 @@
 
       const filtered = (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer === activeCreator);
+        : allClipsData.filter(c => (c.streamer || '').toLowerCase() === activeCreator.toLowerCase());
 
       if (countBadge) countBadge.textContent = filtered.length;
 
@@ -784,7 +801,7 @@
     function getFilteredClips() {
       return (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer === activeCreator);
+        : allClipsData.filter(c => (c.streamer || '').toLowerCase() === activeCreator.toLowerCase());
     }
 
     function formatSeconds(sec) {
@@ -1039,7 +1056,7 @@
             <div class="flex items-center gap-4 overflow-hidden">
               <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-well overflow-hidden shrink-0 shadow-md cursor-pointer group border border-paper/10"
                    onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0]?.url || '')}, ${handlerArgument(session.recording_url ? '' : session.clips[0]?.srt_url || '')}, ${handlerArgument(session.recording_url ? session.title : session.clips[0]?.headline || session.title)})">
-                <img loading="lazy" decoding="async" src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                <img loading="lazy" decoding="async" src="${escapeHtml(session.thumb)}" alt="${escapeHtml(session.title)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-live text-paper font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-danger/50">
                     LIVE
@@ -1059,17 +1076,17 @@
                       LIVE
                     </span>
                   ` : ''}
-                  <h3 class="font-black text-sm md:text-base text-paper truncate">${escapeHtml(session.title)}</h3>
+                  <h2 class="font-black text-sm md:text-base text-paper truncate">${escapeHtml(session.title)}</h2>
                 </div>
                 <p class="text-xs text-secondary font-medium truncate mt-1">
-                  ${escapeHtml(session.category)} &bull; ${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'} &bull; ${session.clips.length ? 'Updated ' + new Date(session.clips[0].modified * 1000).toLocaleDateString() : 'Recording'}
+                  ${escapeHtml(session.category)} &bull; ${session.recording_only ? 'Full recording' : `${session.clip_count} ${session.clip_count === 1 ? 'clip' : 'clips'}`} &bull; ${session.clips.length ? 'Updated ' + new Date(session.clips[0].modified * 1000).toLocaleDateString() : 'Recording'}
                 </p>
               </div>
             </div>
 
             <!-- Header Action Icons -->
             <div class="flex items-center gap-2.5 text-secondary shrink-0">
-              ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-copy">Download recording</a>` : ''}
+              ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-paper/[0.06] hover:bg-paper/[0.12] border border-paper/10 text-copy hover:text-paper transition">Download recording</a>` : ''}
               <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-danger hover:bg-paper/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
@@ -1107,7 +1124,7 @@
                 </div>
 
                 <button class="star-clip" aria-label="Favorite clip" aria-pressed="${marked(c.url)}" onclick="event.stopPropagation(); toggleFavorite(${handlerArgument(c.url)})">★</button>
-                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-ink/80 hover:bg-live text-paper rounded-lg transition shadow-md cursor-pointer">
+                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" aria-label="Delete ${escapeHtml(c.name)}" class="touch-visible absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-ink/80 hover:bg-live text-paper rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
 
@@ -1115,7 +1132,6 @@
             `).join('')}
           </div>
 
-        </div>
         </div>
       `).join('');
       container.querySelectorAll('video[data-src]').forEach(video => previews.observe(video));
@@ -1233,7 +1249,7 @@
     function setTrimPoint(which) {
       const player = document.getElementById('modal-video-player');
       if (!player) return;
-      const cur = (player.currentTime || 0).toFixed(1);
+      const cur = (Math.floor((player.currentTime || 0) * 1000) / 1000).toString();
       const el = document.getElementById(which === 'start' ? 'trim-start-sec' : 'trim-end-sec');
       if (el) el.value = cur;
       syncCuts();
@@ -1294,7 +1310,7 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = 'Save Trim';
+          btn.textContent = 'Save as new clip';
         }
       }
     }
@@ -1607,6 +1623,8 @@
         if (!res.ok) throw new Error('Could not load Trash.');
         const data = await res.json();
         const items = data.items || [];
+        const emptyBtn = document.getElementById('btn-empty-trash');
+        if (emptyBtn) emptyBtn.disabled = items.length === 0;
         if (items.length === 0) {
           listEl.innerHTML = `<div class="text-xs text-muted py-8 text-center">Trash is empty. Deleted clips appear here so you can restore them anytime.</div>`;
           return;
@@ -1863,7 +1881,7 @@ function filteredSessions() {
       if (mode === 'recordings') return false;
       return [session.streamer, c.name, c.headline, group(c)].join(' ').toLowerCase().includes(query);
     }).sort((a,b) => score(b) - score(a));
-    return {...session, clips, clip_count:clips.length};
+    return {...session, clips, clip_count:clips.length, recording_only: mode === 'recordings'};
   }).filter(s => s.clips.length || ((mode === 'all' || mode === 'recordings') &&
     (s.recording_url || (s.is_recording && mode === 'all')) && s.streamer.toLowerCase().includes(query)));
   const top = s => s.clips.length ? score(s.clips[0]) : -Infinity;

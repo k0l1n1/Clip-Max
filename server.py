@@ -33,6 +33,7 @@ from contextlib import asynccontextmanager, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
+from urllib.parse import unquote
 
 from fastapi import (
     Depends,
@@ -1515,9 +1516,12 @@ class CreatorSession:
                 if self.clip_processor:
                     self.clip_processor.stop()
                 captured = isinstance(self.recorder.first_bytes_time, (float, int))
+                was_custom_rec = self.custom_rec_active
                 self._finalize_session_async(self.recorder, self.clip_processor)
                 self.clip_processor = None
                 self.custom_rec_active = False
+                if was_custom_rec:
+                    self.manager.add_log(f"[{self.name}] Custom segment recording ended because the stream disconnected.")
                 if captured:
                     self.retry_count = 0
                 if (captured or self.retry_count) and self.retry_count < 3:
@@ -1958,7 +1962,7 @@ class WatcherManager:
 
     def delete_clip(self, clip_path_rel: str):
         with self.lock:
-            clean_rel = (clip_path_rel or "").strip().lstrip("/").replace("\\", "/")
+            clean_rel = unquote((clip_path_rel or "").strip()).lstrip("/").replace("\\", "/")
             user_prefix = f"clips/user_{self.user_id}/"
             if clean_rel.startswith(user_prefix):
                 clean_rel = clean_rel[len(user_prefix):]
@@ -2045,7 +2049,7 @@ class WatcherManager:
         settings = load_settings(self.user_id)
 
         with self.lock:
-            active_session = self.get_session(self.active_creator) if self.active_creator else None
+            active_session = self.sessions.get(self.active_creator.lower()) if self.active_creator else None
             recording_sessions = [s for s in self.sessions.values() if s.is_running and s.recorder and s.recorder.is_alive()]
             recording_names = [s.name for s in recording_sessions]
 
@@ -2089,13 +2093,15 @@ class WatcherManager:
 
         # Scan clips and run ffprobe/ffmpeg thumbnails OUTSIDE self.lock so control routes never stall
         clips = []
+        canonical = {name.lower(): name for name in creators_snapshot}
         creator_counts = {name: 0 for name in creators_snapshot}
         ai_candidates = []
 
         if self.clips_dir.exists():
             for creator_dir in self.clips_dir.iterdir():
                 if creator_dir.is_dir() and not creator_dir.name.startswith((".", "_")):
-                    c_name = creator_dir.name
+                    folder_name = creator_dir.name
+                    c_name = canonical.get(folder_name.lower(), folder_name)
                     creator_counts.setdefault(c_name, 0)
                     mp4_entries = []
                     for mp4 in creator_dir.glob("*.mp4"):
@@ -2110,8 +2116,8 @@ class WatcherManager:
                         creator_counts[c_name] += 1
                         srt_file = mp4.with_suffix(".srt")
                         has_srt = srt_file.exists()
-                        rel_path = f"{c_name}/{mp4.name}"
-                        srt_rel = f"{c_name}/{srt_file.name}" if has_srt else None
+                        rel_path = f"{folder_name}/{mp4.name}"
+                        srt_rel = f"{folder_name}/{srt_file.name}" if has_srt else None
 
                         headline = generate_eye_catching_title(c_name, mp4.stem, srt_file, user_id=self.user_id, allow_ai=False)
                         if has_srt and not srt_file.with_suffix(".title").exists():
@@ -2185,7 +2191,6 @@ class WatcherManager:
                     except OSError:
                         continue
 
-        canonical = {name.lower(): name for name in creators_snapshot}
         recordings = collections.defaultdict(list)
         for stat, path in all_rec_files:
             owner = recording_owner(path)
@@ -2636,8 +2641,8 @@ def api_auth_register(req: AuthRequest, request: Request, response: Response):
                 "INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 (token, user_id, now, now + SESSION_TTL_SECONDS),
             )
-    except sqlite3.IntegrityError:
-        raise HTTPException(status_code=400, detail="That username is already taken.")
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=400, detail="That username is already taken.") from exc
 
     get_user_manager(user_id)
     response.set_cookie(
@@ -2825,7 +2830,7 @@ async def api_upload_video(
         try:
             clean_creator = _sanitize_creator_name(creator or "uploads")
         except ValueError as ve:
-            raise HTTPException(status_code=400, detail=str(ve))
+            raise HTTPException(status_code=400, detail=str(ve)) from ve
 
         raw_filename = file.filename or "upload.mp4"
         ext = Path(raw_filename).suffix.lower()
@@ -2968,7 +2973,7 @@ async def api_upload_video(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @app.post("/api/creators/select")
@@ -3022,7 +3027,7 @@ def api_delete_session_videos(streamer_name: str, user: dict = Depends(get_curre
 
 
 def _resolve_clip(root: Path, owner_id: int, url: str) -> Path:
-    relative = url.lstrip("/")
+    relative = unquote(url).lstrip("/")
     if relative.startswith("clips/"):
         relative = relative[len("clips/"):]
     if relative.startswith(f"user_{owner_id}/"):
@@ -3248,7 +3253,7 @@ def api_open_folder(user: dict = Depends(get_current_user)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 class UniversalAISettingsRequest(BaseModel):

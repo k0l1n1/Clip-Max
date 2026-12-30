@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" href="/static/avatars/default.svg">
+  <link rel="icon" type="image/svg+xml" href="/static/avatars/logo.svg">
   <title>Clip Max - Viral Shorts Broadcast Studio</title>
   <link rel="stylesheet" href="/static/vendor/utilities.css">
   <link rel="stylesheet" href="/static/studio.css">
@@ -15,7 +15,8 @@
   <!-- LEFT SIDEBAR: Minimalist Professional Suite -->
   <header id="mobile-bar">
     <button id="menu-button" aria-controls="navigation" aria-expanded="false" aria-label="Toggle navigation">☰</button>
-    Clip Max
+    <img src="/static/avatars/logo.svg" alt="" class="w-6 h-6 rounded-lg shrink-0" />
+    <span>Clip Max</span>
   </header>
   <button id="scrim" aria-label="Close navigation" tabindex="-1"></button>
   <aside id="navigation" class="w-64 bg-rail border-r border-paper/[0.08] flex flex-col p-3.5 space-y-3.5 shrink-0 overflow-y-auto custom-scroll shadow-2xl z-20">
@@ -23,9 +24,7 @@
     <!-- Brand Header -->
     <div class="flex items-center justify-between px-2 pt-1.5 pb-2 border-b border-paper/[0.06]">
       <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-paper via-petal to-orchid flex items-center justify-center text-ink font-black text-xs tracking-tight shadow-[0_2px_12px_var(--glow)]">
-          CM
-        </div>
+        <img src="/static/avatars/logo.svg" alt="Clip Max logo" class="w-9 h-9 rounded-xl shrink-0 shadow-[0_2px_14px_var(--glow)]" />
         <div class="flex flex-col">
           <div class="flex items-center gap-1.5">
             <span class="font-bold text-paper text-sm tracking-tight">Clip Max</span>
@@ -98,7 +97,7 @@
         class="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-secondary hover:text-paper bg-paper/[0.02] hover:bg-paper/[0.06] border border-paper/[0.06] hover:border-paper/15 transition flex items-center justify-between cursor-pointer group">
         <div class="flex items-center gap-2">
           <svg class="w-3.5 h-3.5 text-secondary group-hover:text-paper transition" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
-          <span class="text-[11px] font-medium text-copy group-hover:text-paper">Title link</span>
+          <span class="text-[11px] font-medium text-copy group-hover:text-paper">Title settings</span>
         </div>
         <span id="sidebar-gemini-badge" class="text-[9px] font-mono text-muted group-hover:text-copy uppercase font-semibold">OFF</span>
       </button>
@@ -141,7 +140,7 @@
       </div>
 
       <!-- Center Hero: Clean Minimal Input -->
-      <div class="my-auto max-w-2xl mx-auto w-full z-10 py-8">
+      <div class="my-auto max-w-3xl mx-auto w-full z-10 py-8">
         <div class="text-center mb-7">
           <div class="wave" aria-hidden="true"><i style="height:4px"></i><i style="height:8px"></i><i style="height:16px"></i><i style="height:10px"></i><i style="height:21px"></i><i style="height:34px"></i><i style="height:19px"></i><i style="height:10px"></i><i style="height:28px"></i><i style="height:48px"></i><i style="height:33px"></i><i style="height:18px"></i><i style="height:26px"></i><i style="height:12px"></i><i style="height:20px"></i><i style="height:12px"></i><i style="height:7px"></i><i style="height:4px"></i></div>
           <h2>Turn streams into <em>shorts</em></h2>
@@ -175,9 +174,10 @@
               <!-- Creator Selector Dropdown -->
               <div class="relative">
                 <select aria-label="Saved creator" id="home-select-creator"
-                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-copy bg-paper/[0.06] hover:bg-paper/[0.12] border border-paper/10 transition cursor-pointer outline-none appearance-none pr-6">
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-copy bg-paper/[0.06] hover:bg-paper/[0.12] border border-paper/10 transition cursor-pointer outline-none appearance-none pr-7">
                   <option value="">No creator selected</option>
                 </select>
+                <svg class="w-3.5 h-3.5 text-muted pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
               </div>
 
               <!-- Options Button (Quality, Threshold, Whisper) -->
@@ -199,10 +199,10 @@
           </div>
 
           <!-- Options Drawer -->
-          <div id="options-drawer" class="hidden pt-3 border-t border-paper/[0.08] grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div id="options-drawer" class="hidden pt-3 border-t border-paper/[0.08] grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div class="bg-ink/40 p-2.5 rounded-lg border border-paper/10">
-              <span class="block text-secondary font-medium mb-1 text-[11px]">Stream Quality</span>
-              <select id="home-opt-quality" class="w-full bg-well border border-paper/10 rounded p-1 font-mono text-paper text-xs">
+              <label for="home-opt-quality" class="block text-secondary font-medium mb-1 text-[11px]">Stream Quality</label>
+              <select id="home-opt-quality" class="w-full bg-well border border-paper/10 rounded p-1.5 font-mono text-paper text-xs">
                 <option value="720p60,720p,best">720p60 (Default)</option>
                 <option value="480p30,480p,best">480p (Fast)</option>
                 <option value="1080p60,1080p,best">1080p60 (High)</option>
@@ -210,39 +210,39 @@
               </select>
             </div>
             <div class="bg-ink/40 p-2.5 rounded-lg border border-paper/10">
-              <span class="block text-secondary font-medium mb-1 text-[11px]">Min Chat Count</span>
-              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-well border border-paper/10 rounded p-1 font-mono text-paper text-xs" />
+              <label for="home-opt-min" class="block text-secondary font-medium mb-1 text-[11px]">Min Chat Count</label>
+              <input id="home-opt-min" type="number" value="5" min="1" max="100" class="w-full bg-well border border-paper/10 rounded p-1.5 font-mono text-paper text-xs" />
             </div>
             <div class="bg-ink/40 p-2.5 rounded-lg border border-paper/10">
-              <span class="block text-secondary font-medium mb-1 text-[11px]">Whisper Subtitles</span>
-              <select id="home-opt-model" class="w-full bg-well border border-paper/10 rounded p-1 font-mono text-paper text-xs">
+              <label for="home-opt-model" class="block text-secondary font-medium mb-1 text-[11px]">Whisper Subtitles</label>
+              <select id="home-opt-model" class="w-full bg-well border border-paper/10 rounded p-1.5 font-mono text-paper text-xs">
                 <option value="tiny">Tiny (Fastest)</option>
                 <option value="base">Base (Balanced)</option>
-                <option value="small">Small (High Accuracy)</option>
+                <option value="small">Small (Accurate)</option>
               </select>
             </div>
             <div class="bg-ink/40 p-2.5 rounded-lg border border-paper/10">
-              <span class="block text-secondary font-medium mb-1 text-[11px]">9:16 Clip Layout</span>
-              <select id="home-opt-layout" class="w-full bg-well border border-paper/10 rounded p-1 font-mono text-paper text-xs">
-                <option value="blur">Blurred 9:16 (Default)</option>
-                <option value="split">Split-Screen (Facecam + Game)</option>
+              <label for="home-opt-layout" class="block text-secondary font-medium mb-1 text-[11px]">9:16 Clip Layout</label>
+              <select id="home-opt-layout" class="w-full bg-well border border-paper/10 rounded p-1.5 font-mono text-paper text-xs">
+                <option value="blur">Blurred 9:16</option>
+                <option value="split">Split-Screen</option>
               </select>
-              <label class="upload-mode"><input id="audio-highlight" type="checkbox"> Upload loudest 30 s</label>
-              <label class="upload-mode" title="Requires opencv-python-headless. Overrides layout for uploads."><input id="face-crop" type="checkbox"> Face crop (OpenCV)</label>
+              <label for="audio-highlight" class="upload-mode whitespace-nowrap"><input id="audio-highlight" type="checkbox"><span>Loudest 30s upload</span></label>
+              <label for="face-crop" class="upload-mode whitespace-nowrap" title="Requires opencv-python-headless. Overrides layout for uploads."><input id="face-crop" type="checkbox"><span>Face crop (OpenCV)</span></label>
             </div>
-            <div class="bg-ink/40 p-2.5 rounded-lg border border-paper/10 flex flex-col justify-between">
-              <div>
-                <span class="block text-secondary font-medium mb-1 text-[11px]">Clip titles</span>
+            <div class="col-span-1 sm:col-span-2 md:col-span-4 bg-ink/40 p-2.5 rounded-lg border border-paper/10 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <span class="text-secondary font-medium text-[11px]">Clip titles:</span>
                 <span id="drawer-gemini-status" class="text-xs font-mono text-secondary">Not configured</span>
+                <button type="button" onclick="openGeminiModal()" class="bg-paper/5 hover:bg-paper/10 border border-paper/10 text-copy hover:text-paper rounded-lg py-1 px-2.5 text-[11px] font-medium transition cursor-pointer">
+                  Title settings &rarr;
+                </button>
               </div>
-              <button onclick="openGeminiModal()" class="mt-2 w-full bg-paper/5 hover:bg-paper/10 border border-paper/10 text-copy hover:text-paper rounded py-1 px-2 text-[11px] font-medium transition cursor-pointer">
-                Configure Key &rarr;
-              </button>
-            </div>
-            <div class="schedule-bar">
-              <input type="datetime-local" aria-label="Recording start in local time" id="record-at">
-              <button id="schedule-start" onclick="scheduleStart()">Schedule start</button>
-              <span id="scheduled-note">One start per workspace. Keep the server running.</span>
+              <div class="schedule-bar">
+                <input type="datetime-local" aria-label="Recording start in local time" id="record-at">
+                <button type="button" id="schedule-start" onclick="scheduleStart()">Schedule start</button>
+                <span id="scheduled-note">One start per workspace. Keep the server running.</span>
+              </div>
             </div>
           </div>
 
@@ -308,7 +308,7 @@
       <div class="px-6 py-3 bg-rail border-b border-paper/[0.08] flex items-center justify-between shrink-0 shadow-lg z-10 flex-wrap gap-3">
         <div class="flex items-center gap-3">
           <div class="relative">
-            <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png"
+            <img id="streamer-avatar-header" src="/static/avatars/ishowspeed.png" alt="Creator avatar"
               class="w-9 h-9 rounded-full object-cover border border-paper/40 shadow-sm" />
             <div class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-positive border border-ink"></div>
           </div>
@@ -412,9 +412,9 @@
                   <span class="text-secondary">Threshold:</span>
                   <span class="text-paper font-semibold">10s count ≥ 1.82 × 3-min median</span>
                 </div>
-                <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-bloom"></span><span class="text-secondary">Messages</span></div>
-                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-secondary"></span><span class="text-secondary">Median</span></div>
-                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-orchid"></span><span class="text-secondary">Spike</span></div>
+                <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-orchid"></span><span class="text-secondary">Messages</span></div>
+                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-positive"></span><span class="text-secondary">Median</span></div>
+                <div class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-caution"></span><span class="text-secondary">Spike</span></div>
               </div>
             </div>
             <div class="h-40 w-full"><canvas id="chatChart"></canvas></div>
@@ -426,12 +426,11 @@
               <span class="font-bold text-copy uppercase tracking-wider text-[10px]">Activity Log</span>
               <span class="font-mono text-[10px] text-muted">Auto-scrolling</span>
             </div>
-            <div id="log-box" class="h-20 overflow-y-auto font-mono text-xs text-secondary space-y-0.5 custom-scroll bg-ink/50 p-2 rounded-lg border border-paper/[0.04]">
+            <div id="log-box" class="h-32 overflow-y-auto font-mono text-xs text-secondary space-y-0.5 custom-scroll bg-ink/50 p-2 rounded-lg border border-paper/[0.04]">
               <div class="text-muted">[System] Clip Max Studio online. Ready to clip.</div>
             </div>
           </div>
 
-        </div>
         </div>
 
         <!-- Right Column: 9:16 Vertical Video Player (4 cols) -->
@@ -444,7 +443,7 @@
             </div>
 
             <!-- Vertical Video Container -->
-            <div class="relative w-full aspect-[9/16] max-h-[380px] bg-ink rounded-xl border border-control overflow-hidden mx-auto flex items-center justify-center group shadow-xl">
+            <div class="relative h-[380px] max-w-full aspect-[9/16] bg-ink rounded-xl border border-control overflow-hidden mx-auto flex items-center justify-center group shadow-xl">
               <video id="clip-player" playsinline class="w-full h-full object-contain hidden"></video>
 
               <div id="player-placeholder" class="text-center p-6 text-muted flex flex-col items-center gap-1.5">
@@ -541,7 +540,6 @@
           </div>
 
         </div>
-        </div>
 
       </div>
 
@@ -591,6 +589,7 @@
             <button data-start onclick="startFromForm('all')"
               class="primary-action font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-2 transition cursor-pointer">
               <span>Start watching</span>
+              <span class="text-[11px]">&rarr;</span>
             </button>
           </div>
         </div>
@@ -672,7 +671,7 @@
             +10s
           </button>
 
-          <button type="button" onclick="fullPreview()" aria-label="Fullscreen preview" title="Fullscreen (F)">⛶</button>
+          <button type="button" onclick="fullPreview()" aria-label="Fullscreen preview" title="Fullscreen (F)" class="text-secondary hover:text-paper transition p-1 cursor-pointer">⛶</button>
           <button aria-label="Loop video" aria-pressed="false" onclick="toggleModalLoop()" id="btn-modal-loop" title="Toggle Loop" class="text-secondary hover:text-paper transition p-1 cursor-pointer">
             <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
           </button>
@@ -693,7 +692,41 @@
           <span class="font-semibold text-copy">Trim in seconds</span>
           <span id="trim-feedback" class="font-mono text-[10px] text-positive hidden"></span>
         </div>
-        <label class="caption-choice">Export captions
+        <div class="cut-range">
+          <input type="range" id="cut-start" step="0.001" min="0" aria-label="Trim start" />
+          <input type="range" id="cut-end" step="0.001" min="0" aria-label="Trim end" />
+        </div>
+        <output id="cut-duration" for="cut-start cut-end"></output>
+        <div class="trim-fields grid grid-cols-2 gap-2 text-xs">
+          <div class="flex flex-col gap-1">
+            <label for="trim-start-sec" class="text-[10px] text-secondary font-medium">Start (s)</label>
+            <div class="flex items-center gap-1.5">
+              <input aria-label="Start time in seconds" id="trim-start-sec" type="number" min="0" step="0.001" value="0"
+                class="w-full min-w-0 bg-well border border-line rounded-lg px-2 py-1 text-xs text-paper font-mono" />
+              <button type="button" onclick="setTrimPoint('start')" class="shrink-0 px-2 py-1 rounded-lg bg-control hover:bg-line text-[10px] text-copy cursor-pointer">
+                Set start
+              </button>
+            </div>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="trim-end-sec" class="text-[10px] text-secondary font-medium">End (s)</label>
+            <div class="flex items-center gap-1.5">
+              <input aria-label="End time in seconds" id="trim-end-sec" type="number" min="0.5" step="0.001" value="0"
+                class="w-full min-w-0 bg-well border border-line rounded-lg px-2 py-1 text-xs text-paper font-mono" />
+              <button type="button" onclick="setTrimPoint('end')" class="shrink-0 px-2 py-1 rounded-lg bg-control hover:bg-line text-[10px] text-copy cursor-pointer">
+                Set end
+              </button>
+            </div>
+          </div>
+          <button type="button" id="btn-modal-trim-save" onclick="trimModalClip()" class="col-span-2 w-full px-3 py-1.5 rounded-lg bg-control hover:bg-raised border border-orchid/60 text-petal text-[11px] font-bold cursor-pointer transition">
+            Save as new clip
+          </button>
+        </div>
+      </div>
+
+      <!-- Export Styling & Branding Options -->
+      <div class="editor-export p-2.5 rounded-xl bg-ink/40 border border-control space-y-1.5">
+        <label class="caption-choice" for="caption-style">Export captions
           <select id="caption-style">
             <option value="white">Classic white</option>
             <option value="yellow">Yellow</option>
@@ -702,35 +735,15 @@
           </select>
         </label>
         <details class="export-settings"><summary>Quality &amp; branding</summary>
-          <label>Quality<select id="export-quality">
+          <label for="export-quality">Quality<select id="export-quality">
             <option value="standard">Balanced</option><option value="high">High</option>
             <option value="compact">Compact</option></select></label>
-          <label>Watermark<input id="watermark" maxlength="32" placeholder="@yourchannel"></label>
-          <label>Collection<input id="collection" maxlength="32" placeholder="Optional group" onchange="saveCollection()"></label>
+          <label for="watermark">Watermark<input id="watermark" maxlength="32" placeholder="@yourchannel"></label>
+          <label for="collection">Collection<input id="collection" maxlength="32" placeholder="Optional group" onchange="saveCollection()"></label>
           <button type="button" onclick="backupPreferences()">Save settings</button>
           <button type="button" onclick="document.getElementById('restore-options').click()">Load settings</button>
           <input hidden type="file" id="restore-options" accept=".json" onchange="loadPreferences(this)">
         </details>
-        <div class="cut-range">
-          <input type="range" id="cut-start" step="0.001" min="0" aria-label="Trim start" />
-          <input type="range" id="cut-end" step="0.001" min="0" aria-label="Trim end" />
-        </div>
-        <output id="cut-duration" for="cut-start cut-end"></output>
-        <div class="flex items-center gap-1.5 text-xs">
-          <input aria-label="Start time in seconds" id="trim-start-sec" type="number" min="0" step="0.001" value="0"
-            class="w-16 bg-well border border-line rounded-lg px-2 py-1 text-xs text-paper font-mono" />
-          <button type="button" onclick="setTrimPoint('start')" class="px-2 py-1 rounded-lg bg-control hover:bg-line text-[10px] text-copy cursor-pointer">
-            Set start
-          </button>
-          <input aria-label="End time in seconds" id="trim-end-sec" type="number" min="0.5" step="0.001" value="0"
-            class="w-16 bg-well border border-line rounded-lg px-2 py-1 text-xs text-paper font-mono" />
-          <button type="button" onclick="setTrimPoint('end')" class="px-2 py-1 rounded-lg bg-control hover:bg-line text-[10px] text-copy cursor-pointer">
-            Set end
-          </button>
-          <button type="button" id="btn-modal-trim-save" onclick="trimModalClip()" class="ml-auto px-2.5 py-1 rounded-lg bg-accent/20 hover:bg-accent/30 border border-accent/40 text-petal text-[11px] font-bold cursor-pointer transition">
-            Save as new clip
-          </button>
-        </div>
       </div>
 
       <!-- Action buttons -->
@@ -757,36 +770,38 @@
     <div class="bg-panel border border-control rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-3.5">
       <div class="flex items-center justify-between border-b border-control pb-2.5">
         <h3 class="font-bold text-sm text-paper">Add New Creator</h3>
-        <button aria-label="Close dialog" onclick="closeNewCreatorModal()" class="text-secondary hover:text-paper text-lg cursor-pointer">&times;</button>
+        <button type="button" aria-label="Close dialog" onclick="closeNewCreatorModal()" class="text-secondary hover:text-paper text-lg cursor-pointer">&times;</button>
       </div>
 
-      <div class="space-y-3">
-        <div>
-          <label class="block text-xs font-medium text-copy mb-1">Creator Name</label>
-          <input id="modal-input-name" type="text" placeholder="e.g. Tarik, Pokimane, Shroud"
-            class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper" />
+      <form onsubmit="event.preventDefault(); submitNewCreator();" class="space-y-3.5">
+        <div class="space-y-3">
+          <div>
+            <label for="modal-input-name" class="block text-xs font-medium text-copy mb-1">Creator Name</label>
+            <input id="modal-input-name" type="text" placeholder="e.g. Tarik, Pokimane, Shroud"
+              class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper" />
+          </div>
+
+          <div>
+            <label for="modal-select-platform" class="block text-xs font-medium text-copy mb-1">Platform</label>
+            <select id="modal-select-platform" class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-copy focus:outline-none focus:border-paper">
+              <option value="twitch">Twitch</option>
+              <option value="youtube">YouTube</option>
+              <option value="kick">Kick</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="modal-input-handle" class="block text-xs font-medium text-copy mb-1">Channel Handle or URL</label>
+            <input id="modal-input-handle" type="text" placeholder="e.g. tarik or https://kick.com/tarik"
+              class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper" />
+          </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-medium text-copy mb-1">Platform</label>
-          <select id="modal-select-platform" class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-copy focus:outline-none focus:border-paper">
-            <option value="twitch">Twitch</option>
-            <option value="youtube">YouTube</option>
-            <option value="kick">Kick</option>
-          </select>
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-control">
+          <button type="button" onclick="closeNewCreatorModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-secondary hover:text-paper transition cursor-pointer">Cancel</button>
+          <button type="submit" class="primary-action font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer">Add Creator</button>
         </div>
-
-        <div>
-          <label class="block text-xs font-medium text-copy mb-1">Channel Handle or URL</label>
-          <input id="modal-input-handle" type="text" placeholder="e.g. tarik or https://kick.com/tarik"
-            class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper" />
-        </div>
-      </div>
-
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-control">
-        <button onclick="closeNewCreatorModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-secondary hover:text-paper transition cursor-pointer">Cancel</button>
-        <button onclick="submitNewCreator()" class="primary-action font-bold px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer">Add Creator</button>
-      </div>
+      </form>
     </div>
   </div>
 
@@ -799,37 +814,39 @@
           <h3 class="font-bold text-sm text-paper">Clip title settings</h3>
           <p class="text-xs text-secondary mt-1">Paste an endpoint URL or API key to generate clip titles, or leave blank to use clip transcripts.</p>
         </div>
-        <button aria-label="Close dialog" onclick="closeGeminiModal()" class="text-secondary hover:text-paper text-xl cursor-pointer leading-none">&times;</button>
+        <button type="button" aria-label="Close dialog" onclick="closeGeminiModal()" class="text-secondary hover:text-paper text-xl cursor-pointer leading-none">&times;</button>
       </div>
 
-      <div class="space-y-2">
-        <label for="modal-input-universal-link" class="block font-medium text-xs text-copy">Link or API key</label>
-        <div class="relative flex items-center">
-          <div class="absolute left-3 text-muted pointer-events-none" id="universal-input-icon">
-            <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"/></svg>
+      <form onsubmit="event.preventDefault(); saveUniversalAI();" class="space-y-4">
+        <div class="space-y-2">
+          <label for="modal-input-universal-link" class="block font-medium text-xs text-copy">Link or API key</label>
+          <div class="relative flex items-center">
+            <div class="absolute left-3 text-muted pointer-events-none" id="universal-input-icon">
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"/></svg>
+            </div>
+            <input id="modal-input-universal-link" aria-label="API key or endpoint" type="password" autocomplete="off"
+              oninput="onUniversalLinkInput(this.value)"
+              placeholder="https://... or API key (optional)"
+              class="w-full bg-ink/80 border border-paper/15 rounded-xl pl-9 pr-8 py-2.5 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper/40 font-mono transition" />
+            <button type="button" aria-label="Clear key or endpoint" onclick="clearUniversalInput()" class="absolute right-2.5 text-muted hover:text-danger p-1 text-sm cursor-pointer" title="Clear">
+              &times;
+            </button>
           </div>
-          <input id="modal-input-universal-link" aria-label="API key or endpoint" type="password" autocomplete="off"
-            oninput="onUniversalLinkInput(this.value)"
-            placeholder="https://... or API key (optional)"
-            class="w-full bg-ink/80 border border-paper/15 rounded-xl pl-9 pr-8 py-2.5 text-xs text-paper placeholder-muted focus:outline-none focus:border-paper/40 font-mono transition" />
-          <button type="button" aria-label="Clear key or endpoint" onclick="clearUniversalInput()" class="absolute right-2.5 text-muted hover:text-danger p-1 text-sm cursor-pointer" title="Clear">
-            &times;
+          <p id="detect-provider-desc" class="text-[11px] text-secondary">Uses clip transcripts locally (no external request).</p>
+        </div>
+
+        <div id="universal-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-paper/10">
+          <button type="button" onclick="closeGeminiModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium text-secondary hover:text-paper transition cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" id="btn-universal-save"
+            class="primary-action font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer">
+            Save settings
           </button>
         </div>
-        <p id="detect-provider-desc" class="text-[11px] text-secondary">Uses clip transcripts locally (no external request).</p>
-      </div>
-
-      <div id="universal-feedback" class="hidden p-2.5 rounded-xl text-xs font-mono"></div>
-
-      <div class="flex items-center justify-end gap-2 pt-3 border-t border-paper/10">
-        <button type="button" onclick="closeGeminiModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium text-secondary hover:text-paper transition cursor-pointer">
-          Cancel
-        </button>
-        <button type="button" onclick="saveUniversalAI()" id="btn-universal-save"
-          class="primary-action font-bold px-4 py-2 rounded-xl text-xs transition cursor-pointer">
-          Save settings
-        </button>
-      </div>
+      </form>
 
     </div>
   </div>
@@ -843,22 +860,22 @@
           <h3 class="font-bold text-sm text-paper">Trash &amp; Clip Recovery</h3>
           <p class="text-[11px] text-secondary">Restore deleted clips or remove them permanently</p>
         </div>
-        <button aria-label="Close dialog" onclick="closeTrashModal()" class="text-secondary hover:text-paper text-lg cursor-pointer leading-none">&times;</button>
+        <button type="button" aria-label="Close dialog" onclick="closeTrashModal()" class="text-secondary hover:text-paper text-lg cursor-pointer leading-none">&times;</button>
       </div>
       <div id="trash-items-list" class="max-h-72 overflow-y-auto space-y-2 custom-scroll"></div>
       <div id="trash-storage-note" class="text-[11px] font-mono text-muted">
         Auto-cleanup: Trash items expire after 7 days &bull; Raw recordings expire after 24h.
       </div>
       <div class="flex items-center justify-between pt-2 border-t border-paper/10 gap-2 flex-wrap">
-        <div class="flex items-center gap-3">
-          <button onclick="emptyAllTrash()" class="text-xs text-danger hover:text-danger font-medium cursor-pointer transition">
-            Empty Trash Permanently
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="btn-empty-trash" onclick="emptyAllTrash()" class="px-3 py-1.5 rounded-lg text-xs text-danger bg-danger/10 hover:bg-danger/20 border border-danger/30 font-medium cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed">
+            Empty Trash
           </button>
-          <button id="btn-clean-old-rec" onclick="cleanOldRecordings()" class="text-xs text-caution hover:text-caution font-medium cursor-pointer transition">
+          <button type="button" id="btn-clean-old-rec" onclick="cleanOldRecordings()" class="px-3 py-1.5 rounded-lg text-xs text-caution bg-caution/10 hover:bg-caution/20 border border-caution/30 font-medium cursor-pointer transition">
             Delete inactive recordings
           </button>
         </div>
-        <button aria-label="Close dialog" onclick="closeTrashModal()" class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-paper/10 hover:bg-paper/15 text-paper cursor-pointer transition">
+        <button type="button" aria-label="Close dialog" onclick="closeTrashModal()" class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-paper/10 hover:bg-paper/15 text-paper cursor-pointer transition">
           Close
         </button>
       </div>

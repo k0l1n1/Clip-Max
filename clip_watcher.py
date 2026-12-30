@@ -221,6 +221,8 @@ class TwitchIRCListener(threading.Thread):
                             with self._message_lock:
                                 self._message_times.append(now)
 
+                if self.running:
+                    self._stop_event.wait(self.reconnect_delay)
             except Exception as e:
                 if self.running:
                     self._log(f"[Twitch IRC] Connection warning ({e}). Reconnecting in {self.reconnect_delay}s...")
@@ -721,7 +723,11 @@ class ClipProcessor:
             wait_needed = task["ready_wall_time"] - now
             if wait_needed > 0 and self.running:
                 self.log(f"[Clip #{task['clip_id']}] Waiting {wait_needed:.1f}s for recording buffer...")
-                self._stop_event.wait(wait_needed)
+                while self.running:
+                    rem = task["ready_wall_time"] - time.time()
+                    # Wait in capped chunks so distant trigger times don't exceed Windows _TIMEOUT_MAX.
+                    if rem <= 0 or self._stop_event.wait(min(rem, 60.0)):
+                        break
 
             try:
                 self._cut_and_transcribe(task)

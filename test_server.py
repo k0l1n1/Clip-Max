@@ -226,3 +226,21 @@ def test_recordings_are_grouped_by_exact_owner(client):
     assert {s["streamer"] for s in sessions} == {"KaiCenat", "KaiCenat_fan"}
     for session in sessions:
         assert session["recording_url"].split("/")[-1].startswith(session["streamer"] + "_2026")
+
+
+def test_resolve_clip_decodes_spaces_and_blocks_encoded_traversal(tmp_path):
+    root = tmp_path / "user_1"
+    (root / "My channel").mkdir(parents=True)
+    clip = root / "My channel" / "clip 1.mp4"
+    clip.touch()
+    assert server._resolve_clip(root, 1, "/clips/user_1/My%20channel/clip%201.mp4") == clip
+    with pytest.raises(server.HTTPException) as err:
+        server._resolve_clip(root, 1, "/clips/user_1/..%2F..%2Fsecret.mp4")
+    assert err.value.status_code == 404
+
+
+def test_status_ignores_stale_active_creator_without_adding_it(client):
+    mgr = server.get_user_manager(server._get_default_user()["id"])
+    mgr.active_creator = "GhostCreator"
+    status = client.get("/api/status").json()
+    assert "GhostCreator" not in [c["name"] for c in status["creators"]]
