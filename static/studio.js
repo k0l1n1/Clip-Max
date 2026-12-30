@@ -7,6 +7,11 @@
     let allClipsData = [];
     let allCreatorsData = [];
     let activeWatcherTarget = '';
+    let activeWatcherPlatform = 'twitch';
+    let manualClipInterval = null;
+    let subtitleLoadSeq = 0;
+    let modalSubtitleSeq = 0;
+    let lastModalTrigger = null;
 
     function initChart() {
       const canvas = document.getElementById('chatChart');
@@ -82,50 +87,98 @@
       currentView = viewName;
       if (viewName !== 'STREAMER') {
         const zone = document.getElementById(viewName === 'ALL' ? 'all-drop-zone' : 'drop-zone');
-        zone.append(document.getElementById('options-drawer'));
-        zone.parentElement.insertBefore(document.getElementById('active-jobs-bar'), zone.nextSibling);
+        const optionsDrawer = document.getElementById('options-drawer');
+        const jobsBar = document.getElementById('active-jobs-bar');
+        if (zone && optionsDrawer) zone.append(optionsDrawer);
+        if (zone && jobsBar) {
+          const anchor = (viewName === 'HOME' && zone.parentElement && zone.parentElement.className.includes('p-[1px]'))
+            ? zone.parentElement
+            : zone;
+          anchor.parentElement.insertBefore(jobsBar, anchor.nextSibling);
+          jobsBar.classList.toggle('mt-4', viewName === 'HOME');
+        }
       }
       if (viewName === 'HOME') activeCreator = null;
       lastCreators = '';
+      lastClipsSignature = '';
       const homeView = document.getElementById('view-home');
       const streamerView = document.getElementById('view-streamer');
       const homeBtn = document.getElementById('nav-btn-home');
       const allBtn = document.getElementById('nav-btn-all');
 
-      const activeBtnClass = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)] transition cursor-pointer";
-      const inactiveBtnClass = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer border border-white/[0.06] hover:border-white/10";
+      const homeActiveClass = "w-full bg-white text-black font-bold px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs tracking-tight transition cursor-pointer shadow-sm";
+      const homeInactiveClass = "w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10";
+      const allActiveClass = "w-full bg-white text-black font-bold px-4 py-2 rounded-xl flex items-center justify-between text-xs tracking-tight transition cursor-pointer shadow-sm";
+      const allInactiveClass = "w-full bg-[#121216] hover:bg-[#18181d] text-neutral-300 font-medium px-4 py-2 rounded-xl flex items-center justify-between text-xs transition cursor-pointer border border-white/[0.06] hover:border-white/10";
 
       if (viewName === 'HOME') {
         homeView.classList.remove('hidden');
         streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = activeBtnClass;
-        allBtn.className = inactiveBtnClass;
+        homeBtn.className = homeActiveClass;
+        allBtn.className = allInactiveClass;
       } else if (viewName === 'STREAMER') {
         homeView.classList.add('hidden');
         streamerView.classList.remove('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
-        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
-        allBtn.className = inactiveBtnClass;
+        homeBtn.className = homeInactiveClass;
+        allBtn.className = allInactiveClass;
 
         if (creatorData) {
           setupStreamerProfile(creatorData);
         }
         if (!chartInstance) initChart();
+        requestAnimationFrame(() => chartInstance?.resize());
       } else if (viewName === 'ALL') {
         homeView.classList.add('hidden');
-        streamerView.classList.add('hidden'); document.getElementById('view-all-videos')?.classList.add('hidden');
+        streamerView.classList.add('hidden');
         const allVideosView = document.getElementById('view-all-videos');
         if (allVideosView) allVideosView.classList.remove('hidden');
 
-        homeBtn.className = "w-full bg-[#121216]/80 hover:bg-[#1a1a20] text-neutral-400 hover:text-white font-semibold px-4 py-3 rounded-2xl flex items-center gap-3.5 text-sm transition cursor-pointer border border-white/[0.06]";
-        allBtn.className = "w-full bg-gradient-to-r from-white via-neutral-100 to-neutral-200 text-black font-extrabold px-4 py-2.5 rounded-2xl flex items-center justify-between text-sm transition cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)]";
+        homeBtn.className = homeInactiveClass;
+        allBtn.className = allActiveClass;
         activeCreator = 'ALL';
         renderAllVideosView();
       }
     }
 
+    function extractCreatorDisplay(target) {
+      const clean = (target || '').trim();
+      const lower = clean.toLowerCase();
+      if (lower.includes('youtube.com') || lower.includes('youtu.be')) {
+        const m1 = clean.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+        const m2 = clean.match(/(?:youtu\.be\/|\/live\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
+        if (m1) return { name: `youtube_${m1[1]}`, platform: 'youtube' };
+        if (m2) return { name: `youtube_${m2[1]}`, platform: 'youtube' };
+        const parts = clean.split('?')[0].split('/').filter(Boolean);
+        const tail = (parts[parts.length - 1] === 'live' && parts.length >= 2) ? parts[parts.length - 2] : (parts[parts.length - 1] || 'YouTube');
+        return { name: tail.replace(/^@/, '') || 'YouTube', platform: 'youtube' };
+      }
+      if (lower.includes('kick.com')) {
+        const tail = clean.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
+        return { name: tail || 'Kick', platform: 'kick' };
+      }
+      const tail = clean.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
+      return { name: tail || 'Streamer', platform: 'twitch' };
+    }
+
+    function resolveCreatorMatch(target) {
+      const t = (target || '').trim();
+      const lower = t.toLowerCase();
+      const parsed = extractCreatorDisplay(t);
+      let matched = allCreatorsData.find(c =>
+        (c.handle || '').toLowerCase() === lower ||
+        c.name.toLowerCase() === lower ||
+        extractCreatorDisplay(c.handle || c.name).name.toLowerCase() === parsed.name.toLowerCase()
+      );
+      if (!matched) {
+        matched = { name: parsed.name, handle: t, platform: parsed.platform, avatar: `/static/avatars/default.svg` };
+      }
+      return matched;
+    }
+
     function setupStreamerProfile(c) {
       activeCreator = c.name;
       activeWatcherTarget = c.handle || c.name;
+      activeWatcherPlatform = c.platform || 'twitch';
 
       document.getElementById('streamer-name-header').textContent = c.name;
       const liveBadge = document.getElementById('streamer-live-badge');
@@ -138,7 +191,7 @@
       document.getElementById('streamer-url-header').textContent = c.handle || c.name;
       document.getElementById('current-creator-filter-label').textContent = `${c.name} Clips`;
 
-      updatePlayerEmbed(c.platform === 'upload' ? '' : c.handle || c.name);
+      updatePlayerEmbed(c.platform === 'upload' ? '' : (c.handle || c.name), c.platform);
       renderClipsList();
 
       // Immediately connect live chat velocity monitoring to this creator
@@ -160,31 +213,27 @@
         return;
       }
 
-      // Find or create creator info
-      let matchedCreator = allCreatorsData.find(c => c.handle === target || c.name.toLowerCase() === target.toLowerCase() || target.includes(c.name.toLowerCase()));
-      if (!matchedCreator) {
-        let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
-        let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
-      }
+      const matchedCreator = resolveCreatorMatch(target);
 
       // 1. Redirect to Streamer View
       switchView('STREAMER', matchedCreator);
 
-      // 2. Start Watching automatically
-      startStreamerWatcher(target);
+      // 2. Start Watching automatically (embed already updated by switchView)
+      startStreamerWatcher(target, true);
     }
 
-    async function startStreamerWatcher(targetOverride = null) {
+    async function startStreamerWatcher(targetOverride = null, skipEmbed = false) {
       const target = targetOverride || activeWatcherTarget;
       if (!target) return;
 
-      const minMsgs = parseInt(document.getElementById('home-opt-min').value) || 5;
+      const minMsgs = parseInt(document.getElementById('home-opt-min').value, 10) || 5;
       const quality = document.getElementById('home-opt-quality').value || "720p60,720p,best";
       const model = document.getElementById('home-opt-model').value || "tiny";
       const layout = document.getElementById('home-opt-layout')?.value || "blur";
 
-      updatePlayerEmbed(target);
+      if (!skipEmbed) {
+        updatePlayerEmbed(target, activeWatcherPlatform);
+      }
 
       try {
         const res = await fetch('/api/start', {
@@ -198,43 +247,59 @@
             layout: layout
           })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(data.detail || "Could not start stream monitor.", "error");
+        } else if (data.message && data.message.toLowerCase().includes("offline")) {
+          showToast(data.message, "warning");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Start watcher error:", err);
+        showToast("Error starting watcher: " + err, "error");
       }
     }
 
     async function stopWatcher(targetOverride = null) {
       const target = targetOverride || activeCreator;
       try {
-        await fetch('/api/stop', {
+        const res = await fetch('/api/stop', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target: target })
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(data.detail || "Could not stop monitor.", "error");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Stop watcher error:", err);
+        showToast("Error stopping watcher: " + err, "error");
       }
     }
 
-    // Manual Clipping Action: Works with 10s wait buffer feedback
+    // Manual Clipping Action: Works with 12s wait buffer feedback
     async function triggerManualClip() {
       const btn = document.getElementById('btn-manual-clip-streamer');
       const label = document.getElementById('label-clip-button');
-      
+      if (btn && btn.disabled) return;
+      if (manualClipInterval) {
+        clearInterval(manualClipInterval);
+        manualClipInterval = null;
+      }
+
       try {
+        if (btn) btn.disabled = true;
         label.textContent = "Requesting Clip...";
         const res = await fetch('/api/clip-now', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target: activeCreator })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
 
         if (!res.ok) {
           showToast(data.detail || "Manual clip failed.", "error");
+          if (btn) btn.disabled = false;
           label.textContent = "Cut Clip (30s)";
           return;
         }
@@ -242,13 +307,15 @@
         // Live countdown visual feedback for 12 seconds buffer
         let countdown = 12;
         btn.classList.add('animate-pulse');
-        const interval = setInterval(() => {
+        manualClipInterval = setInterval(() => {
           countdown--;
           if (countdown > 0) {
             label.textContent = `Rendering 9:16 (${countdown}s buffer)...`;
           } else {
-            clearInterval(interval);
+            clearInterval(manualClipInterval);
+            manualClipInterval = null;
             btn.classList.remove('animate-pulse');
+            if (btn) btn.disabled = false;
             label.textContent = "Clip Ready!";
             setTimeout(() => {
               label.textContent = "Cut Clip (30s)";
@@ -259,6 +326,7 @@
 
       } catch (err) {
         showToast("Error triggering manual clip: " + err, "error");
+        if (btn) btn.disabled = false;
         label.textContent = "Cut Clip (30s)";
       }
     }
@@ -269,30 +337,32 @@
       const isCustomRecActive = curCreatorObj ? curCreatorObj.is_custom_recording : false;
 
       if (!isCustomRecActive) {
-        // Start Point A
         try {
           const res = await fetch('/api/custom-record/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ target: activeCreator })
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) showToast(data.detail || "Could not start custom recording.", "error");
+          else showToast(data.message || "Custom recording started.", "info");
           pollStatus();
         } catch (err) {
-          console.error("Start custom rec error:", err);
+          showToast("Start custom rec error: " + err, "error");
         }
       } else {
-        // Stop Point B and save
         try {
           const res = await fetch('/api/custom-record/stop', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ target: activeCreator })
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) showToast(data.detail || "Could not save custom recording.", "error");
+          else showToast(data.message || "Custom recording queued!", "success");
           pollStatus();
         } catch (err) {
-          console.error("Stop custom rec error:", err);
+          showToast("Stop custom rec error: " + err, "error");
         }
       }
     }
@@ -306,8 +376,14 @@
     }
 
     async function uploadVideoFile(file) {
+      const extMatch = (file.name || '').toLowerCase().match(/\.[a-z0-9]+$/);
+      const allowedExt = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v']);
       if (!file.size || file.size > 250 * 1024 * 1024) {
         showToast("Choose a non-empty video up to 250 MB.", "warning");
+        return;
+      }
+      if (extMatch && !allowedExt.has(extMatch[0])) {
+        showToast(`Unsupported video type '${extMatch[0]}'. Use MP4, MOV, MKV, WEBM, AVI, or M4V.`, "warning");
         return;
       }
       const selectId = currentView === 'ALL' ? 'all-select-creator' : 'home-select-creator';
@@ -344,16 +420,28 @@
 
     // Drag and Drop handling on Home Card
     for (const dropZone of document.querySelectorAll('#drop-zone, #all-drop-zone')) {
-      ['dragenter', 'dragover'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
+      let dragDepth = 0;
+      dropZone.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth++;
+        dropZone.classList.add('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
       });
-      ['dragleave', 'drop'].forEach(name => {
-        dropZone.addEventListener(name, (e) => { e.preventDefault(); dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10'); });
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      dropZone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) {
+          dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
+        }
       });
       dropZone.addEventListener('drop', (e) => {
-        const dt = e.dataTransfer;
-        const files = dt.files;
-        if (files.length > 0) uploadVideoFile(files[0]);
+        e.preventDefault();
+        dragDepth = 0;
+        dropZone.classList.remove('ring-2', 'ring-indigo-400/70', 'bg-indigo-500/10');
+        const files = e.dataTransfer?.files;
+        if (files && files.length > 0) uploadVideoFile(files[0]);
       });
     }
 
@@ -448,7 +536,11 @@
 
       // Gemini & Local AI Indicator update
       if (data.ai_active_label) {
-        updateAISummaryBadges(data.ai_provider, data.ai_active_label, data.gemini_configured);
+        updateAISummaryBadges(
+          data.ai_provider,
+          data.ai_active_label,
+          Boolean(data.gemini_configured || (data.ai_provider && data.ai_provider !== 'builtin'))
+        );
       }
 
       // Background Job Queue Progress Bar
@@ -513,9 +605,9 @@
       }
 
       // 3. Chart update
-      if (data.bucket_history && data.bucket_history.length > 0) {
-        if (!chartInstance) initChart();
-        if (chartInstance) {
+      if (!chartInstance) initChart();
+      if (chartInstance) {
+        if (data.bucket_history && data.bucket_history.length > 0) {
           chartInstance.data.labels = data.bucket_history.map(b => b.time);
           chartInstance.data.datasets[0].data = data.bucket_history.map(b => b.count);
           chartInstance.data.datasets[0].backgroundColor = data.bucket_history.map(b => 
@@ -523,8 +615,13 @@
           );
           chartInstance.data.datasets[1].data = data.bucket_history.map(b => b.median);
           chartInstance.data.datasets[2].data = data.bucket_history.map(b => b.threshold);
-          chartInstance.update();
+        } else {
+          chartInstance.data.labels = [];
+          chartInstance.data.datasets[0].data = [];
+          chartInstance.data.datasets[1].data = [];
+          chartInstance.data.datasets[2].data = [];
         }
+        chartInstance.update();
       }
 
       // Live Chat Badge update
@@ -535,11 +632,16 @@
         liveChan.textContent = `${plat}: #${target}`;
       }
 
-      // 4. Log Box
+      // 4. Log Box (only re-render on change; preserve manual scroll up)
       const logBox = document.getElementById('log-box');
-      if (data.logs && data.logs.length > 0) {
-        logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
-        logBox.scrollTop = logBox.scrollHeight;
+      if (logBox && data.logs && data.logs.length > 0) {
+        const logsSig = JSON.stringify(data.logs);
+        if (logBox.dataset.sig !== logsSig) {
+          const nearBottom = (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight) < 28;
+          logBox.dataset.sig = logsSig;
+          logBox.innerHTML = data.logs.map(l => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
+          if (nearBottom) logBox.scrollTop = logBox.scrollHeight;
+        }
       }
 
       // 5. Sidebar creators list
@@ -572,44 +674,46 @@
           : 'text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-transparent';
 
         return `
-          <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
-            class="flex items-center justify-between px-2.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer group ${activeClass}">
-            <div class="flex items-center gap-2.5 overflow-hidden">
-              <div class="relative shrink-0">
-                <img src="${escapeHtml(c.avatar)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
-                  class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
+          <div class="flex items-center justify-between px-2 py-1.5 rounded-xl text-sm font-medium transition group ${activeClass}">
+            <button type="button" onclick="onSidebarCreatorClick(${handlerArgument(c.name)})"
+              class="flex-1 flex items-center justify-between gap-2 overflow-hidden text-left cursor-pointer bg-transparent border-0 p-0.5">
+              <span class="flex items-center gap-2.5 overflow-hidden">
+                <span class="relative shrink-0">
+                  <img src="${escapeHtml(c.avatar)}" alt="${escapeHtml(c.name)} avatar" onerror="this.onerror=null;this.src='/static/avatars/default.svg'"
+                    class="w-7 h-7 rounded-full object-cover shrink-0 border ${c.is_recording ? 'border-red-500 ring-2 ring-red-500 animate-pulse' : (c.is_live ? 'border-red-500 ring-2 ring-red-500/40' : 'border-neutral-800')}" />
+                  ${c.is_recording ? `
+                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
+                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full"></span>
+                  ` : (c.is_live ? `
+                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full animate-ping"></span>
+                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full"></span>
+                  ` : '')}
+                </span>
+                <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
+              </span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                ${c.is_custom_recording ? `
+                  <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
+                    REC-SEG
+                  </span>
+                ` : ''}
                 ${c.is_recording ? `
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full animate-ping"></span>
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-500 border border-black rounded-full"></span>
+                  <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording &amp; clipping in progress">
+                    REC
+                  </span>
                 ` : (c.is_live ? `
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full animate-ping"></span>
-                  <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-red-600 border border-black rounded-full"></span>
+                  <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
+                    LIVE
+                  </span>
                 ` : '')}
-              </div>
-              <span class="truncate text-xs font-semibold">${escapeHtml(c.name)}</span>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              ${c.is_custom_recording ? `
-                <span class="bg-neutral-800 text-neutral-300 font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-neutral-700" title="Custom recording in progress">
-                  REC-SEG
-                </span>
-              ` : ''}
-              ${c.is_recording ? `
-                <span class="bg-red-600 text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono" title="Recording & clipping in progress">
-                  REC
-                </span>
-              ` : (c.is_live ? `
-                <span class="bg-[#ef233c] text-white font-bold text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-mono border border-red-400/50">
-                  LIVE
-                </span>
-              ` : '')}
-              ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
-              <button onclick="event.stopPropagation(); removeCreator(${handlerArgument(c.name)})"
-                title="Remove creator"
-                class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
-                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-              </button>
-            </div>
+                ${c.clip_count > 0 ? `<span class="text-[10px] font-mono font-bold text-neutral-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">${c.clip_count}</span>` : ''}
+              </span>
+            </button>
+            <button type="button" aria-label="Remove ${escapeHtml(c.name)}" onclick="removeCreator(${handlerArgument(c.name)})"
+              title="Remove creator"
+              class="opacity-0 group-hover:opacity-100 ml-1 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer shrink-0">
+              <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+            </button>
           </div>
         `;
       }).join('');
@@ -638,6 +742,7 @@
       }
     }
 
+    let lastClipsSignature = '';
     function renderClipsList() {
       const clipsList = document.getElementById('clips-list');
       const countBadge = document.getElementById('filtered-count-badge');
@@ -645,9 +750,13 @@
 
       const filtered = (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer === activeCreator);
+        : allClipsData.filter(c => c.streamer.toLowerCase() === activeCreator.toLowerCase());
 
       if (countBadge) countBadge.textContent = filtered.length;
+
+      const sig = JSON.stringify([activeCreator, selectedClip, filtered.map(c => [c.url, c.headline, c.has_srt, c.size_mb])]);
+      if (sig === lastClipsSignature) return;
+      lastClipsSignature = sig;
 
       if (filtered.length === 0) {
         clipsList.innerHTML = `<div class="text-center py-6 text-xs text-neutral-500">No clips found for ${escapeHtml(activeCreator || 'this creator')}.</div>`;
@@ -655,14 +764,15 @@
       }
 
       clipsList.innerHTML = filtered.map(c => `
-        <div onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
+        <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
+          onclick="playClip(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.name)}, ${handlerArgument(c.headline || '')})"
           class="p-2.5 rounded-lg border border-neutral-800/80 hover:border-neutral-600 bg-[#121215] hover:bg-[#18181c] transition flex items-center justify-between cursor-pointer group text-left">
           <div class="truncate pr-2">
             <div class="text-xs font-medium text-neutral-200 truncate group-hover:text-white">${escapeHtml(c.name)}</div>
             <div class="text-[10px] text-neutral-500 font-mono mt-0.5">${escapeHtml(c.streamer)} &bull; ${c.created_at} &bull; ${c.size_mb} MB ${c.has_srt ? '&bull; <span class="text-neutral-300 font-semibold">SRT</span>' : ''}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
+            <button type="button" aria-label="Delete ${escapeHtml(c.name)}" onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete clip" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-neutral-500 rounded transition cursor-pointer">
               <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
             <span class="text-xs text-neutral-500 group-hover:text-white font-mono transition">&rarr;</span>
@@ -672,7 +782,8 @@
     }
 
     async function playClip(videoUrl, srtUrl, clipName, headline = null) {
-      selectedClip = clipName;
+      selectedClip = videoUrl;
+      const loadToken = ++subtitleLoadSeq;
       const player = document.getElementById('clip-player');
       const placeholder = document.getElementById('player-placeholder');
       const badge = document.getElementById('preview-badge');
@@ -692,21 +803,21 @@
       replayBar.classList.remove('hidden');
       actions.classList.remove('hidden');
 
-      const found = allClipsData.find(c => c.name === clipName || c.url === videoUrl);
+      const found = allClipsData.find(c => c.url === videoUrl || c.name === clipName);
       const cleanTitle = clipName.replace(/_\d{8}_\d{6}.*/, '').replace(/clip_\d+_.*/, '').replace(/_/g, ' ').toUpperCase();
       const displayTitle = headline || (found && found.headline) || cleanTitle || "CLIP PREVIEW";
       headerTitle.textContent = displayTitle;
       headerBadge.classList.remove('hidden');
 
+      currentParsedSubtitles = [];
+      subOverlay.classList.add('hidden');
       btnVideo.href = videoUrl;
       if (srtUrl) {
         btnSrt.href = srtUrl;
         btnSrt.classList.remove('hidden');
-        loadSubtitles(srtUrl);
+        loadSubtitles(srtUrl, loadToken);
       } else {
         btnSrt.classList.add('hidden');
-        subOverlay.classList.add('hidden');
-        currentParsedSubtitles = [];
       }
 
       try {
@@ -766,7 +877,7 @@
 
     function onSeekChange(percent) {
       const player = document.getElementById('clip-player');
-      if (!player.duration) return;
+      if (!Number.isFinite(player.duration) || player.duration <= 0) return;
       player.currentTime = (percent / 100) * player.duration;
     }
 
@@ -775,6 +886,7 @@
       isLooping = !isLooping;
       player.loop = isLooping;
       const btn = document.getElementById('btn-player-loop');
+      if (btn) btn.setAttribute('aria-pressed', String(isLooping));
       if (isLooping) {
         btn.className = "text-white font-bold transition p-1 cursor-pointer scale-110";
       } else {
@@ -785,7 +897,7 @@
     function prevClip() {
       const list = getFilteredClips();
       if (list.length === 0) return;
-      let idx = list.findIndex(c => c.name === selectedClip);
+      let idx = list.findIndex(c => c.url === selectedClip || c.name === selectedClip);
       if (idx <= 0) idx = list.length - 1;
       else idx -= 1;
       const c = list[idx];
@@ -795,7 +907,7 @@
     function nextClip() {
       const list = getFilteredClips();
       if (list.length === 0) return;
-      let idx = list.findIndex(c => c.name === selectedClip);
+      let idx = list.findIndex(c => c.url === selectedClip || c.name === selectedClip);
       if (idx === -1 || idx >= list.length - 1) idx = 0;
       else idx += 1;
       const c = list[idx];
@@ -813,22 +925,24 @@
     function getFilteredClips() {
       return (!activeCreator || activeCreator === 'ALL')
         ? allClipsData
-        : allClipsData.filter(c => c.streamer === activeCreator);
+        : allClipsData.filter(c => c.streamer.toLowerCase() === activeCreator.toLowerCase());
     }
 
     function formatSeconds(sec) {
-      if (isNaN(sec)) return "0:00";
+      if (isNaN(sec) || !Number.isFinite(sec)) return "0:00";
       const m = Math.floor(sec / 60);
       const s = Math.floor(sec % 60);
       return `${m}:${String(s).padStart(2, '0')}`;
     }
 
-    async function loadSubtitles(srtUrl) {
+    async function loadSubtitles(srtUrl, loadToken = subtitleLoadSeq) {
       try {
         const res = await fetch(srtUrl);
-        if (!res.ok) return;
+        if (!res.ok || loadToken !== subtitleLoadSeq) return;
         const srtText = await res.text();
-        currentParsedSubtitles = parseSRT(srtText);
+        if (loadToken === subtitleLoadSeq) {
+          currentParsedSubtitles = parseSRT(srtText);
+        }
       } catch (err) {
         console.error("Subtitle error:", err);
       }
@@ -836,12 +950,12 @@
 
     function parseSRT(srt) {
       const items = [];
-      const blocks = srt.trim().replace(/\r\n/g, '\n').split('\n\n');
+      const blocks = srt.trim().replace(/\r\n/g, '\n').split(/\n\s*\n/);
 
       for (const block of blocks) {
         const lines = block.split('\n');
         if (lines.length >= 2) {
-          const timeLine = lines[1].includes('-->') ? lines[1] : (lines[0].includes('-->') ? lines[0] : null);
+          const timeLine = lines.find(l => l.includes('-->')) || null;
           if (!timeLine) continue;
           const [startStr, endStr] = timeLine.split('-->').map(s => s.trim());
           const textLines = lines.slice(lines.indexOf(timeLine) + 1).join(' ').trim();
@@ -857,23 +971,25 @@
     }
 
     function timeToSeconds(tStr) {
-      const m = tStr.match(/(\\d+):(\\d+):(\\d+)[,.](\\d+)/);
+      const m = tStr.match(/(\d+):(\d+):(\d+)[,.](\d+)/);
       if (!m) return null;
-      return parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseInt(m[3]) + parseInt(m[4]) / 1000;
+      const ms = parseInt(m[4].padEnd(3, '0').slice(0, 3), 10);
+      return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10) + ms / 1000;
     }
 
-    function updatePlayerEmbed(target) {
+    function updatePlayerEmbed(target, platformHint = '') {
       const frame = document.getElementById('stream-frame');
       const placeholder = document.getElementById('stream-placeholder');
-      const t = target.trim();
+      const t = (target || '').trim();
       frame.removeAttribute('src');
       frame.classList.add('hidden');
       placeholder.classList.remove('hidden');
-      placeholder.textContent = 'Choose a saved clip to preview it.';
+      placeholder.innerHTML = `<p class="text-xs text-neutral-400">Click <strong class="text-white">Start Monitor</strong> above to connect live stream.</p>`;
       if (!t) return;
 
-      const isYt = t.includes("youtube.com") || t.includes("youtu.be");
-      const isKick = t.includes("kick.com");
+      const plat = (platformHint || '').toLowerCase();
+      const isYt = plat === 'youtube' || t.toLowerCase().includes("youtube.com") || t.toLowerCase().includes("youtu.be");
+      const isKick = plat === 'kick' || t.toLowerCase().includes("kick.com");
 
       if (isYt) {
         let vidId = null;
@@ -883,18 +999,18 @@
         else if (m2) vidId = m2[1];
 
         if (!vidId) {
-          placeholder.textContent = 'Paste a YouTube watch link in the studio to preview this live stream.';
+          placeholder.innerHTML = `<p class="text-xs text-neutral-400">Live video preview loads once YouTube broadcast is active, or paste a watch URL.</p>`;
           return;
         }
-        if (vidId) {
-          frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
-        }
+        frame.src = `https://www.youtube.com/embed/${vidId}?autoplay=1`;
       } else if (isKick) {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').replace(/[@#]/g, '');
-        frame.src = `https://player.kick.com/${clean}`;
+        const clean = t.replace(/^https?:\/\/(?:www\.)?kick\.com\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
+        if (!clean) return;
+        frame.src = `https://player.kick.com/${encodeURIComponent(clean)}`;
       } else {
-        const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').replace(/[@#]/g, '');
-        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean.split(/[/?#]/)[0])}&parent=${location.hostname}&muted=true`;
+        const clean = t.replace(/^https?:\/\/(?:www\.)?twitch\.tv\//i, '').split(/[/?#]/)[0].replace(/^[@#]/, '');
+        if (!clean) return;
+        frame.src = `https://player.twitch.tv/?channel=${encodeURIComponent(clean)}&parent=${location.hostname}&muted=true`;
       }
 
       placeholder.classList.add('hidden');
@@ -913,12 +1029,23 @@
 
     // Modal controls for + New Creator
     function openNewCreatorModal() {
+      lastModalTrigger = document.activeElement;
+      const nameEl = document.getElementById('modal-input-name');
+      const handleEl = document.getElementById('modal-input-handle');
+      const platEl = document.getElementById('modal-select-platform');
+      if (nameEl) nameEl.value = '';
+      if (handleEl) handleEl.value = '';
+      if (platEl) platEl.value = 'twitch';
       document.getElementById('modal-new-creator').classList.remove('hidden');
-      document.getElementById('modal-input-name').focus();
+      if (nameEl) nameEl.focus();
     }
 
     function closeNewCreatorModal() {
       document.getElementById('modal-new-creator').classList.add('hidden');
+      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+        lastModalTrigger.focus();
+        lastModalTrigger = null;
+      }
     }
 
     async function submitNewCreator() {
@@ -953,20 +1080,23 @@
 
     async function removeCreator(name) {
       if (!name) return;
-      // Automatically remove creator without confirmation or notification
       allCreatorsData = allCreatorsData.filter(c => c.name.toLowerCase() !== name.toLowerCase());
       updateSidebarCreators(allCreatorsData);
-      if (activeCreator === name) {
+      if (activeCreator && activeCreator.toLowerCase() === name.toLowerCase()) {
         switchView('HOME');
       }
 
       try {
-        await fetch(`/api/creators/${encodeURIComponent(name)}`, {
+        const res = await fetch(`/api/creators/${encodeURIComponent(name)}`, {
           method: 'DELETE'
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showToast(data.detail || `Could not remove '${name}'.`, "error");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Error removing creator:", err);
+        showToast("Error removing creator: " + err, "error");
         pollStatus();
       }
     }
@@ -979,24 +1109,26 @@
 
     async function deleteSessionVideos(streamerName) {
       if (!streamerName) return;
-      // Automatically remove session videos without confirmation or notification
       allSessionsData = allSessionsData.filter(s => s.streamer.toLowerCase() !== streamerName.toLowerCase());
       renderAllVideosView();
 
       try {
-        await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
+        const res = await fetch(`/api/videos/session/${encodeURIComponent(streamerName)}`, {
           method: 'DELETE'
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showToast(data.detail || `Could not delete videos for '${streamerName}'.`, "error");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Error deleting video list:", err);
+        showToast("Error deleting video list: " + err, "error");
         pollStatus();
       }
     }
 
     async function deleteSingleClip(clipUrl) {
       if (!clipUrl) return;
-      // Automatically remove single clip without confirmation or notification
       allClipsData = allClipsData.filter(c => c.url !== clipUrl);
       allSessionsData.forEach(s => {
         if (s.clips) {
@@ -1008,12 +1140,16 @@
       renderAllVideosView();
 
       try {
-        await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
+        const res = await fetch(`/api/clips/${encodeURIComponent(clipUrl)}`, {
           method: 'DELETE'
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showToast(data.detail || "Could not delete clip.", "error");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Error deleting clip:", err);
+        showToast("Error deleting clip: " + err, "error");
         pollStatus();
       }
     }
@@ -1052,22 +1188,29 @@
         return;
       }
 
-      container.innerHTML = allSessionsData.map(session => `
+      container.innerHTML = allSessionsData.map(session => {
+        const firstClip = (session.clips && session.clips[0]) ? session.clips[0] : null;
+        const previewUrl = session.recording_url || (firstClip ? firstClip.url : '');
+        const previewSrt = session.recording_url ? '' : (firstClip ? (firstClip.srt_url || '') : '');
+        const previewDur = session.recording_url ? (session.duration || '—') : (firstClip ? (firstClip.duration_str || '—') : '—');
+        const updatedStr = firstClip && firstClip.modified ? new Date(firstClip.modified * 1000).toLocaleDateString() : '—';
+        return `
         <div class="glass-card rounded-3xl p-5 shadow-2xl space-y-4 border border-white/10">
           
           <!-- Session Header Card (Cinematic Studio Header) -->
           <div class="bg-black/50 rounded-2xl border border-white/[0.08] p-3.5 shadow-lg flex flex-wrap gap-2 items-center justify-between">
             <div class="flex items-center gap-4 overflow-hidden">
-              <div class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
-                   onclick="openReviewModal(${handlerArgument(session.recording_url || session.clips[0].url)}, ${handlerArgument(session.clips[0].srt_url || '')}, ${handlerArgument(session.title)})">
-                <img src="${escapeHtml(session.thumb)}" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
+              <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
+                   class="relative w-32 md:w-40 aspect-video rounded-xl bg-neutral-900 overflow-hidden shrink-0 shadow-md cursor-pointer group border border-white/10"
+                   onclick="if(${handlerArgument(previewUrl)}) openReviewModal(${handlerArgument(previewUrl)}, ${handlerArgument(previewSrt)}, ${handlerArgument(session.title)})">
+                <img src="${escapeHtml(session.thumb)}" alt="${escapeHtml(session.title)} thumbnail" onerror="this.onerror=null;this.src='/static/avatars/default.svg'" class="w-full h-full object-cover group-hover:scale-105 transition" />
                 ${session.is_live ? `
                   <span class="absolute top-1.5 left-1.5 bg-[#ef233c] text-white font-black text-[9px] px-2 py-0.5 rounded uppercase tracking-wider live-badge-glow z-10 animate-pulse border border-red-400/50">
                     LIVE
                   </span>
                 ` : ''}
                 <span class="absolute bottom-1 right-1 bg-black/85 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow border border-white/10">
-                  ${session.recording_url ? session.duration : session.clips[0].duration_str}
+                  ${escapeHtml(previewDur)}
                 </span>
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold">
                   ▶ Review
@@ -1083,7 +1226,7 @@
                   <h3 class="font-black text-sm md:text-base text-white truncate">${escapeHtml(session.title)}</h3>
                 </div>
                 <p class="text-xs text-neutral-400 font-medium truncate mt-1">
-                  ${escapeHtml(session.category)} &bull; ${session.clip_count} clips &bull; Updated ${new Date(session.clips[0].modified * 1000).toLocaleDateString()}
+                  ${escapeHtml(session.category)} &bull; ${session.clip_count} clips &bull; Updated ${updatedStr}
                 </p>
               </div>
             </div>
@@ -1091,7 +1234,7 @@
             <!-- Header Action Icons -->
             <div class="flex items-center gap-2.5 text-neutral-400 shrink-0">
               ${session.recording_url ? `<a href="${escapeHtml(session.recording_url)}" download title="Download full recording" class="text-xs text-neutral-300">Download recording</a>` : ''}
-              <button onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
+              <button type="button" aria-label="Delete session videos for ${escapeHtml(session.streamer)}" onclick="deleteSessionVideos(${handlerArgument(session.streamer)})" title="Delete video list (keeps creator)" class="p-2 hover:text-rose-400 hover:bg-white/10 rounded-xl transition cursor-pointer">
                 <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -1099,8 +1242,9 @@
 
           <!-- Horizontal Grid of 9:16 Shorts Cards (Cinematic Studio Cards) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-            ${session.clips.map(c => `
-              <div onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
+            ${(session.clips || []).map(c => `
+              <div role="button" tabindex="0" onkeydown="if(event.target===this && ['Enter',' '].includes(event.key)){event.preventDefault();this.click()}"
+                onclick="openReviewModal(${handlerArgument(c.url)}, ${handlerArgument(c.srt_url || '')}, ${handlerArgument(c.headline || session.streamer.toUpperCase())})"
                 class="aspect-[9/16] rounded-2xl overflow-hidden relative shadow-lg hover:shadow-[0_0_25px_rgba(255,255,255,0.15)] border border-white/10 cursor-pointer group bg-black transition-all hover:scale-[1.03]">
                 
                 <!-- 9:16 Background Video with Blurred Extension -->
@@ -1109,7 +1253,7 @@
                 <!-- Top-Right Duration Badge (e.g. 0:17) -->
                 <div class="absolute top-2.5 right-2.5 z-10 pointer-events-none">
                   <span class="bg-black/90 text-white border border-white/20 font-bold text-[10px] px-2 py-0.5 rounded-md shadow-md font-mono">
-                    ${c.duration_str}
+                    ${escapeHtml(c.duration_str || '0:30')}
                   </span>
                 </div>
 
@@ -1128,7 +1272,7 @@
                 </div>
 
                 <!-- Hover Delete Single Video Button -->
-                <button onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
+                <button type="button" aria-label="Delete clip ${escapeHtml(c.name)}" onclick="event.stopPropagation(); deleteSingleClip(${handlerArgument(c.url)})" title="Delete this video" class="absolute bottom-2.5 right-2.5 z-30 opacity-0 group-hover:opacity-100 p-1.5 bg-black/80 hover:bg-red-600 text-white rounded-lg transition shadow-md cursor-pointer">
                   <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                 </button>
 
@@ -1137,8 +1281,8 @@
           </div>
 
         </div>
-        </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     async function makeClipsFromAllVideos() {
@@ -1151,22 +1295,19 @@
         return;
       }
 
-      let matchedCreator = allCreatorsData.find(c => c.handle === target || c.name.toLowerCase() === target.toLowerCase() || target.includes(c.name.toLowerCase()));
-      if (!matchedCreator) {
-        let name = target.split('/').pop().replace(/[@?#].*/, '') || "Streamer";
-        let platform = target.includes("youtube") ? "youtube" : (target.includes("kick") ? "kick" : "twitch");
-        matchedCreator = { name: name, handle: target, platform: platform, avatar: `/static/avatars/default.svg` };
-      }
-
+      const matchedCreator = resolveCreatorMatch(target);
       switchView('STREAMER', matchedCreator);
-      startStreamerWatcher(target);
+      startStreamerWatcher(target, true);
     }
 
     // Modal Review Controls
     let currentModalVideoUrl = '';
 
     async function openReviewModal(videoUrl, srtUrl, headline) {
+      if (!videoUrl) return;
+      lastModalTrigger = document.activeElement;
       currentModalVideoUrl = videoUrl;
+      const isFullRecording = videoUrl.startsWith('/rec/');
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
       const title = document.getElementById('modal-review-title');
@@ -1174,24 +1315,33 @@
       const subOverlay = document.getElementById('modal-sub-overlay');
       const dlVideo = document.getElementById('btn-modal-dl-video');
       const dlSrt = document.getElementById('btn-modal-dl-srt');
+      const burnBtn = document.getElementById('btn-modal-burn-export');
+      const trimCard = document.getElementById('trim-start-sec')?.closest('.p-2\\.5');
+      const delBtn = modal?.querySelector('button[onclick="deleteModalClip()"]');
 
       title.textContent = headline || "Clip Review";
       headerTitle.textContent = headline || "CLIP PREVIEW";
       dlVideo.href = videoUrl;
 
+      if (trimCard) trimCard.classList.toggle('hidden', isFullRecording);
+      if (burnBtn) burnBtn.classList.toggle('hidden', isFullRecording);
+      if (delBtn) delBtn.classList.toggle('hidden', isFullRecording);
+
+      const loadToken = ++modalSubtitleSeq;
+      modalParsedSubs = [];
+      subOverlay.classList.add('hidden');
       if (srtUrl) {
         dlSrt.href = srtUrl;
         dlSrt.classList.remove('hidden');
-        loadModalSubtitles(srtUrl);
+        loadModalSubtitles(srtUrl, loadToken);
       } else {
         dlSrt.classList.add('hidden');
-        subOverlay.classList.add('hidden');
-        modalParsedSubs = [];
       }
 
       player.src = videoUrl;
       player.loop = modalLooping;
       modal.classList.remove('hidden');
+      modal.querySelector('button')?.focus();
 
       try {
         await player.play();
@@ -1240,8 +1390,16 @@
     function closeReviewModal() {
       const modal = document.getElementById('modal-review-player');
       const player = document.getElementById('modal-video-player');
-      if (player) player.pause();
+      if (player) {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      }
       modal.classList.add('hidden');
+      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+        lastModalTrigger.focus();
+        lastModalTrigger = null;
+      }
     }
 
     function setTrimPoint(which) {
@@ -1352,7 +1510,6 @@
 
     async function deleteModalClip() {
       if (!currentModalVideoUrl) return;
-      // Automatically remove modal clip without confirmation or notification
       const urlToDelete = currentModalVideoUrl;
       closeReviewModal();
 
@@ -1367,22 +1524,28 @@
       renderAllVideosView();
 
       try {
-        await fetch(`/api/clips/${encodeURIComponent(urlToDelete)}`, {
+        const res = await fetch(`/api/clips/${encodeURIComponent(urlToDelete)}`, {
           method: 'DELETE'
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showToast(data.detail || "Could not delete clip.", "error");
+        }
         pollStatus();
       } catch (err) {
-        console.error("Error deleting clip:", err);
+        showToast("Error deleting clip: " + err, "error");
         pollStatus();
       }
     }
 
-    async function loadModalSubtitles(srtUrl) {
+    async function loadModalSubtitles(srtUrl, loadToken = modalSubtitleSeq) {
       try {
         const res = await fetch(srtUrl);
-        if (!res.ok) return;
+        if (!res.ok || loadToken !== modalSubtitleSeq) return;
         const srtText = await res.text();
-        modalParsedSubs = parseSRT(srtText);
+        if (loadToken === modalSubtitleSeq) {
+          modalParsedSubs = parseSRT(srtText);
+        }
       } catch (err) {
         console.error("Modal sub error:", err);
       }
@@ -1407,7 +1570,7 @@
 
     function onModalSeek(percent) {
       const player = document.getElementById('modal-video-player');
-      if (!player.duration) return;
+      if (!Number.isFinite(player.duration) || player.duration <= 0) return;
       player.currentTime = (percent / 100) * player.duration;
     }
 
@@ -1416,6 +1579,7 @@
       modalLooping = !modalLooping;
       player.loop = modalLooping;
       const btn = document.getElementById('btn-modal-loop');
+      if (btn) btn.setAttribute('aria-pressed', String(modalLooping));
       btn.className = modalLooping
         ? "text-white font-bold transition p-1 cursor-pointer scale-110"
         : "text-neutral-400 hover:text-white transition p-1 cursor-pointer";
@@ -1433,16 +1597,23 @@
     let detectDebounceTimer = null;
 
     function openGeminiModal() {
+      lastModalTrigger = document.activeElement;
       const modal = document.getElementById('modal-gemini-key');
       if (modal) modal.classList.remove('hidden');
       const fb = document.getElementById('universal-feedback');
       if (fb) fb.classList.add('hidden');
       loadAISettings();
+      const inp = document.getElementById('modal-input-universal-link');
+      if (inp) inp.focus();
     }
 
     function closeGeminiModal() {
       const modal = document.getElementById('modal-gemini-key');
       if (modal) modal.classList.add('hidden');
+      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+        lastModalTrigger.focus();
+        lastModalTrigger = null;
+      }
     }
 
     function clearUniversalInput() {
@@ -1474,15 +1645,25 @@
       if (type === 'ollama') {
         inp.value = 'http://127.0.0.1:11434';
       } else if (type === 'gemini') {
-        inp.value = 'https://generativelanguage.googleapis.com';
+        inp.value = '';
+        inp.placeholder = 'Paste your Gemini API key (starts with AIza...)';
         inp.focus();
-        inp.select();
+        renderDetectionUI({
+          provider: 'gemini',
+          type_label: 'Google Gemini Cloud',
+          type_badge: 'Gemini API',
+          color: 'indigo',
+          endpoint: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-1.5-flash',
+          description: 'Paste your Google Gemini API key (AIza...) above.'
+        });
+        return;
       } else if (type === 'lmstudio') {
         inp.value = 'http://127.0.0.1:1234/v1';
       } else if (type === 'openrouter') {
         inp.value = 'https://openrouter.ai/api/v1';
       } else if (type === 'builtin') {
-        inp.value = '';
+        inp.value = 'builtin';
       }
       onUniversalLinkInput(inp.value);
     }
@@ -1522,7 +1703,7 @@
       }
     }
 
-    function renderDetectionUI(det) {
+    function renderDetectionUI(det, preferredModel = '') {
       currentAIDetection = det;
       const title = document.getElementById('detect-provider-title');
       const badge = document.getElementById('detect-provider-badge');
@@ -1532,6 +1713,7 @@
       const pill = document.getElementById('universal-active-pill');
       const modelSelect = document.getElementById('universal-select-model');
       const modelCount = document.getElementById('model-count-label');
+      const customInp = document.getElementById('universal-custom-model');
 
       if (title) title.textContent = det.type_label || 'Detected Engine';
       if (badge) {
@@ -1548,7 +1730,7 @@
           badge.className = "text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/20 font-bold uppercase shrink-0";
         }
       }
-      if (desc) desc.textContent = det.description || `Model: ${det.model || 'auto'}`;
+      if (desc) desc.textContent = det.description || `Model: ${preferredModel || det.model || 'auto'}`;
       if (dot) {
         if (det.provider === 'builtin') {
           dot.className = "w-2.5 h-2.5 rounded-full bg-neutral-400 shrink-0";
@@ -1562,48 +1744,48 @@
       if (pill) pill.textContent = `Type: ${det.type_label}`;
 
       if (modelSelect) {
+        const chosen = preferredModel || det.model || '';
         if (det.provider === 'ollama') {
-          if (det.models && det.models.length > 0) {
-            modelSelect.innerHTML = det.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)} (Installed Local)</option>`).join('');
-            if (modelCount) modelCount.textContent = `${det.models.length} Local Model(s)`;
-          } else {
-            modelSelect.innerHTML = `<option value="gemma2:9b" selected>gemma2:9b (Installed Local)</option>`;
-            if (modelCount) modelCount.textContent = "1 Model Installed";
-          }
+          const modelsList = (det.models && det.models.length > 0) ? [...det.models] : ['gemma2:9b'];
+          if (chosen && !modelsList.includes(chosen)) modelsList.unshift(chosen);
+          modelSelect.innerHTML = modelsList.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+          modelSelect.value = chosen || modelsList[0];
+          if (modelCount) modelCount.textContent = `${modelsList.length} Local Model(s)`;
         } else if (det.provider === 'gemini') {
-          modelSelect.innerHTML = `
-            <option value="gemini-1.5-flash" selected>gemini-1.5-flash (Fast & High Limit)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash (Next-Gen Flash)</option>
-            <option value="gemini-1.5-pro">gemini-1.5-pro (Advanced Reasoning)</option>
-          `;
+          const opts = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
+          if (chosen && !opts.includes(chosen)) opts.unshift(chosen);
+          modelSelect.innerHTML = opts.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+          modelSelect.value = chosen || opts[0];
           if (modelCount) modelCount.textContent = "Google Cloud";
         } else if (det.provider === 'openai_compat') {
-          modelSelect.innerHTML = `
-            <option value="${escapeHtml(det.model || 'gpt-4o-mini')}" selected>${escapeHtml(det.model || 'gpt-4o-mini')} (Default)</option>
-            <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct</option>
-            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-            <option value="local-model">local-model (LM Studio)</option>
-          `;
+          const opts = [det.model || 'gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct', 'llama-3.3-70b-versatile', 'local-model'];
+          if (chosen && !opts.includes(chosen)) opts.unshift(chosen);
+          const unique = [...new Set(opts)];
+          modelSelect.innerHTML = unique.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+          modelSelect.value = chosen || unique[0];
           if (modelCount) modelCount.textContent = "OpenAI Compatible";
         } else {
           modelSelect.innerHTML = `<option value="rule-based" selected>Rule-Based Offline Heuristics</option>`;
           if (modelCount) modelCount.textContent = "Zero Network";
         }
+        if (customInp) customInp.value = '';
       }
     }
 
     function onModelSelectChange(val) {
-      // Optional model change listener
+      const customInp = document.getElementById('universal-custom-model');
+      if (customInp && val) customInp.placeholder = `Override '${val}'...`;
     }
 
     async function testUniversalAI() {
       const inp = document.getElementById('modal-input-universal-link');
       const modelSelect = document.getElementById('universal-select-model');
+      const customInp = document.getElementById('universal-custom-model');
       const fb = document.getElementById('universal-feedback');
       const btn = document.getElementById('btn-detect-test');
 
       const rawLink = inp ? inp.value.trim() : '';
-      const model = modelSelect ? modelSelect.value : '';
+      const model = (customInp && customInp.value.trim()) ? customInp.value.trim() : (modelSelect ? modelSelect.value : '');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
       fb.textContent = "Testing connection to API link/endpoint...";
@@ -1638,12 +1820,13 @@
     async function saveUniversalAI(overrideLink = null) {
       const inp = document.getElementById('modal-input-universal-link');
       const modelSelect = document.getElementById('universal-select-model');
+      const customInp = document.getElementById('universal-custom-model');
       const fb = document.getElementById('universal-feedback');
       const saveBtn = document.getElementById('btn-universal-save');
 
       const typedLink = inp ? inp.value.trim() : '';
       const rawLink = overrideLink !== null ? overrideLink : ((typedLink === '' && !hasSavedAISecret) ? 'builtin' : typedLink);
-      const model = modelSelect ? modelSelect.value : '';
+      const model = (customInp && customInp.value.trim()) ? customInp.value.trim() : (modelSelect ? modelSelect.value : '');
 
       fb.className = "p-3 rounded-xl text-xs font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30";
       fb.textContent = "Connecting and saving AI engine...";
@@ -1740,8 +1923,11 @@
           }
         }
 
+        const savedModel = (currentAIProvider === 'gemini')
+          ? data.gemini_model
+          : (currentAIProvider === 'ollama' ? data.local_model : (currentAIProvider === 'openai_compat' ? data.model : ''));
         if (data.detection) {
-          renderDetectionUI(data.detection);
+          renderDetectionUI(data.detection, savedModel);
         } else if (data.masked_link) {
           runClientAIDetection(data.masked_link);
         }
@@ -1762,14 +1948,22 @@
     // Trash & Undo Recovery
     // ==========================================================
     function openTrashModal() {
+      lastModalTrigger = document.activeElement;
       const m = document.getElementById('modal-trash');
-      if (m) m.classList.remove('hidden');
+      if (m) {
+        m.classList.remove('hidden');
+        m.querySelector('button')?.focus();
+      }
       loadTrashItems();
     }
 
     function closeTrashModal() {
       const m = document.getElementById('modal-trash');
       if (m) m.classList.add('hidden');
+      if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+        lastModalTrigger.focus();
+        lastModalTrigger = null;
+      }
     }
 
     async function loadTrashItems() {
@@ -1807,19 +2001,38 @@
     }
 
     async function restoreTrashItem(trashId) {
-      await fetch(`/api/trash/restore/${encodeURIComponent(trashId)}`, { method: 'POST' });
+      try {
+        const res = await fetch(`/api/trash/restore/${encodeURIComponent(trashId)}`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) showToast(data.detail || 'Could not restore clip.', 'error');
+        else showToast(data.message || 'Clip restored.', 'success');
+      } catch (err) {
+        showToast('Restore failed: ' + err, 'error');
+      }
       await loadTrashItems();
       pollStatus();
     }
 
     async function deleteTrashItemForever(trashId) {
-      await fetch(`/api/trash/${encodeURIComponent(trashId)}`, { method: 'DELETE' });
+      try {
+        const res = await fetch(`/api/trash/${encodeURIComponent(trashId)}`, { method: 'DELETE' });
+        if (!res.ok) showToast('Could not permanently delete item.', 'error');
+      } catch (err) {
+        showToast('Delete failed: ' + err, 'error');
+      }
       await loadTrashItems();
       pollStatus();
     }
 
     async function emptyAllTrash() {
-      await fetch('/api/trash', { method: 'DELETE' });
+      try {
+        const res = await fetch('/api/trash', { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) showToast(data.detail || 'Could not empty trash.', 'error');
+        else showToast(data.message || 'Trash emptied.', 'info');
+      } catch (err) {
+        showToast('Empty trash failed: ' + err, 'error');
+      }
       await loadTrashItems();
       pollStatus();
     }
@@ -1834,12 +2047,15 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clean_all_recordings: true })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok && note && data.cleanup) {
           note.textContent = `Cleaned ${data.cleanup.deleted_recordings} raw recording(s), freed ${data.cleanup.freed_mb} MB.`;
+          showToast(note.textContent, 'success');
+        } else if (!res.ok) {
+          showToast(data.detail || 'Storage cleanup failed.', 'error');
         }
       } catch (err) {
-        console.error('Cleanup error:', err);
+        showToast('Cleanup error: ' + err, 'error');
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1877,13 +2093,42 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        ['modal-review-player', 'modal-new-creator', 'modal-gemini-key', 'modal-trash'].forEach(id => {
+        const openDialog = [
+          ['modal-review-player', closeReviewModal],
+          ['modal-new-creator', closeNewCreatorModal],
+          ['modal-gemini-key', closeGeminiModal],
+          ['modal-trash', closeTrashModal],
+        ].find(([id]) => {
           const m = document.getElementById(id);
-          if (m && !m.classList.contains('hidden')) {
-            if (id === 'modal-review-player' && typeof closeReviewModal === 'function') closeReviewModal();
-            else m.classList.add('hidden');
-          }
+          return m && !m.classList.contains('hidden');
         });
+        if (openDialog) {
+          openDialog[1]();
+          return;
+        }
+        if (document.body.classList.contains('menu-open')) {
+          toggleNavigation(false);
+        }
+      }
+      if (e.key === 'Tab') {
+        const openModal = ['modal-review-player', 'modal-new-creator', 'modal-gemini-key', 'modal-trash']
+          .map(id => document.getElementById(id))
+          .find(m => m && !m.classList.contains('hidden'));
+        if (openModal) {
+          const focusables = [...openModal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            .filter(el => el.offsetParent !== null);
+          if (focusables.length > 0) {
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+        }
       }
       if (e.code === 'Space') {
         const tag = (document.activeElement?.tagName || '').toLowerCase();
@@ -1892,7 +2137,7 @@
         const vid = document.getElementById('modal-video-player');
         if (review && !review.classList.contains('hidden') && vid) {
           e.preventDefault();
-          if (vid.paused) vid.play(); else vid.pause();
+          toggleModalPlay();
         }
       }
     });
@@ -1919,9 +2164,15 @@ function toggleNavigation(open) {
 menuButton.onclick = () => toggleNavigation(!document.body.classList.contains('menu-open'));
 document.getElementById('scrim').onclick = () => toggleNavigation(false);
 navigation.addEventListener('click', e => {
-  if (document.body.classList.contains('menu-open') && e.target.closest('[onclick]')) toggleNavigation(false);
+  if (document.body.classList.contains('menu-open') && e.target.closest('[onclick]')) {
+    const opener = e.target.closest('[onclick]').getAttribute('onclick') || '';
+    const opensModal = opener.includes('Modal');
+    document.body.classList.remove('menu-open');
+    menuButton.setAttribute('aria-expanded', 'false');
+    document.querySelector('main').inert = false;
+    if (!opensModal && navigation.contains(document.activeElement)) menuButton.focus();
+  }
 }, true);
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') toggleNavigation(false);
+matchMedia('(max-width: 960px)').addEventListener('change', () => {
+  if (document.body.classList.contains('menu-open')) toggleNavigation(false);
 });
-matchMedia('(max-width: 960px)').addEventListener('change', () => toggleNavigation(false));
