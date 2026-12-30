@@ -1,6 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: pip
+    ignore:
+      - dependency-name: opencv-python-headless
+        versions: [">=5"]  # Requires CascadeClassifier from OpenCV 4.
     directory: /
     schedule:
       interval: weekly

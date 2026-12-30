@@ -12,12 +12,13 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$tmp/app"
-cp ./*.py "$tmp/app/"
+cp ./*.py checks/offline_server.py checks/test_source.py "$tmp/app/"
 cp -r static "$tmp/app/"
 cd "$tmp/app"
+echo "raise ImportError('No Whisper model in offline integration checks')" >whisper.py
 port=$(python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export CLIP_MAX_TEST_URL="http://127.0.0.1:$port"
-python server.py --no-browser --port "$port" >"$tmp/server.log" 2>&1 &
+python offline_server.py --no-browser --port "$port" >"$tmp/server.log" 2>&1 &
 pid=$!
 for i in {1..40}; do
     kill -0 "$pid" || exit 1

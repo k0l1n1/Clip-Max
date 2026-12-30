@@ -1587,6 +1587,7 @@ class WatcherManager:
         self.trash_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.active_creator = ""
+        self._log_lock = threading.Lock()
         self.log_messages = collections.deque(maxlen=100)
         self.scheduled = None
         self.last_active_at = time.time()
@@ -1926,7 +1927,9 @@ class WatcherManager:
 
     def add_log(self, text: str):
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
-        with self.lock:
+        if os.getenv("CLIP_MAX_JSON_LOGS") == "1":
+            print(json.dumps({"ts": time.time(), "event": "studio", "user_id": self.user_id, "message": text}))
+        with self._log_lock:
             self.log_messages.append(f"[{now_str}] {text}")
 
     def get_session(self, target: str) -> CreatorSession:
@@ -2023,7 +2026,8 @@ class WatcherManager:
 
             creators_snapshot = dict(self.creators)
             sessions_snapshot = {k: v for k, v in self.sessions.items()}
-            logs_snapshot = list(self.log_messages)
+            with self._log_lock:
+                logs_snapshot = list(self.log_messages)
             trash_count = len(self.list_trash())
 
         # Scan clips and run ffprobe/ffmpeg thumbnails OUTSIDE self.lock so control routes never stall
@@ -2056,7 +2060,8 @@ class WatcherManager:
                         if has_srt and not srt_file.with_suffix(".title").exists():
                             stem_key = f"{c_name}/{mp4.stem}"
                             with self.lock:
-                                if stem_key not in self._ai_titled_stems and len(self._ai_titled_stems) < 200:
+                                if (settings.get("provider") != "builtin" and len(ai_candidates) < 4
+                                        and stem_key not in self._ai_titled_stems and len(self._ai_titled_stems) < 200):
                                     self._ai_titled_stems.add(stem_key)
                                     ai_candidates.append((stem_key, c_name, mp4.stem, srt_file))
 
@@ -2073,23 +2078,16 @@ class WatcherManager:
                             "duration_str": _media_duration(mp4, stat.st_mtime_ns),
                         })
 
-        for stem_key, c_name, mp4_stem, srt_file in ai_candidates[:4]:
+        for stem_key, c_name, mp4_stem, srt_file in ai_candidates:
             def _bg_title(sk=stem_key, cn=c_name, st=mp4_stem, sf=srt_file):
-                res = call_ai_title_generator(
-                    " ".join(l.strip() for l in sf.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip() and "-->" not in l and not l.strip().isdigit()),
-                    cn,
-                    user_id=self.user_id,
-                ) if sf.exists() else None
-                if res:
-                    try:
-                        sf.with_suffix(".title").write_text(res, encoding="utf-8")
-                    except Exception:
-                        pass
-                else:
+                try:
+                    if sf.is_file():
+                        generate_eye_catching_title(cn, st, sf, self.user_id, allow_ai=True)
+                finally:
                     with self.lock:
                         self._ai_titled_stems.discard(sk)
 
-            threading.Thread(target=_bg_title, daemon=True).start()
+            _MEDIA_JOB_EXECUTOR.submit(_bg_title)
 
         clips.sort(key=lambda c: c["modified"], reverse=True)
 
