@@ -17,7 +17,17 @@ import unittest
 from pathlib import Path
 
 # Import clip_watcher modules
-from clip_watcher import SpikeDetector, TwitchIRCListener, ClipProcessor, StreamRecorder
+from clip_watcher import (
+    ClipProcessor,
+    SpikeDetector,
+    TwitchIRCListener,
+    YouTubeChatListener,
+    _shift_srt,
+    build_vertical_filter_complex,
+    burn_clip_overlays,
+    resolve_stream_target,
+    trim_clip_file,
+)
 
 
 class TestSpikeDetector(unittest.TestCase):
@@ -170,6 +180,89 @@ class TestMediaAndFFmpeg(unittest.TestCase):
         self.assertEqual(width, 1080)
         self.assertEqual(height, 1920)
         print(f"[Verified] 9:16 Blurred layout dimensions: {width}x{height} (Aspect ratio: {width/height:.4f} == 9/16 = {9/16:.4f})")
+
+    def test_burn_trim_and_split_layout(self):
+        split_clip = self.test_dir / "split.mp4"
+        burn_clip = self.test_dir / "burn.mp4"
+        trim_clip = self.test_dir / "trim.mp4"
+        srt = self.test_dir / "sample.srt"
+        out_srt = self.test_dir / "trim.srt"
+        srt.write_text(
+            "1\n00:00:01,000 --> 00:00:03,000\nFIRST LINE\n\n\n"
+            "2\n00:00:04,000 --> 00:00:06,000\nSECOND LINE\n",
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [
+                "ffmpeg", "-y", "-ss", "0", "-t", "6", "-i", str(self.test_rec),
+                "-filter_complex", build_vertical_filter_complex("split"),
+                "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(split_clip),
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        ok, msg = burn_clip_overlays(split_clip, burn_clip, srt_path=srt, headline="HE'S BACK: 1V5, LET'S GO! 100%")
+        self.assertTrue(ok, msg)
+        self.assertTrue(burn_clip.exists() and burn_clip.stat().st_size > 0)
+
+        ok2, msg2 = trim_clip_file(split_clip, trim_clip, 2.0, 5.5, srt, out_srt)
+        self.assertTrue(ok2, msg2)
+        self.assertTrue(trim_clip.exists() and out_srt.exists())
+        shifted = out_srt.read_text(encoding="utf-8")
+        self.assertIn("00:00:00,000 --> 00:00:01,000", shifted)
+        self.assertIn("00:00:02,000 --> 00:00:03,500", shifted)
+
+
+class TestStreamResolutionAndShutdown(unittest.TestCase):
+    def test_resolve_stream_target_cases(self):
+        # 11-char Twitch handle with underscore must remain Twitch
+        r1 = resolve_stream_target("test_stream")
+        self.assertEqual(r1["platform"], "twitch")
+        self.assertEqual(r1["display_name"], "test_stream")
+
+        # Case-insensitive YouTube live channel preserves creator name cleanly
+        r2 = resolve_stream_target("HTTPS://WWW.YOUTUBE.COM/@IShowSpeed/live/")
+        self.assertEqual(r2["platform"], "youtube")
+        self.assertEqual(r2["display_name"], "IShowSpeed")
+
+        # Kick URL with query params
+        r3 = resolve_stream_target("https://kick.com/xqc?ref=home")
+        self.assertEqual(r3["platform"], "kick")
+        self.assertEqual(r3["display_name"], "xqc")
+
+    def test_youtube_chat_listener_interruptable_false(self):
+        import types
+        import sys as _sys
+        calls = {}
+
+        class FakeChat:
+            def is_alive(self):
+                return False
+
+        fake_pytchat = types.SimpleNamespace(create=lambda **kw: (calls.update(kw), FakeChat())[1])
+        orig = _sys.modules.get("pytchat")
+        _sys.modules["pytchat"] = fake_pytchat
+        try:
+            yt = YouTubeChatListener("dQw4w9WgXcQ")
+            yt.run()
+            self.assertEqual(calls.get("interruptable"), False)
+            self.assertFalse(yt.running)
+        finally:
+            if orig is not None:
+                _sys.modules["pytchat"] = orig
+            else:
+                _sys.modules.pop("pytchat", None)
+
+    def test_clip_processor_stop_drains_without_deadlock(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = ClipProcessor(rec_path=Path(td) / "missing.mp4", streamer_name="s", clips_dir=Path(td), enable_whisper=False)
+            p.schedule_clip(10.0, trigger_wall_time=time.time() + 10.0)
+            p.stop()
+            p.work_queue.join()
+            p.worker_thread.join(timeout=3.0)
+            self.assertFalse(p.worker_thread.is_alive())
 
 
 if __name__ == "__main__":

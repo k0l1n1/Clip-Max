@@ -6,9 +6,37 @@ import server
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    clips_dir = tmp_path / "clips"
+    rec_dir = tmp_path / "rec"
+    clips_dir.mkdir()
+    rec_dir.mkdir()
     monkeypatch.setattr(server, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(server, "RECORDINGS_BASE_DIR", tmp_path)
+    monkeypatch.setattr(server, "CLIPS_DIR", clips_dir)
+    monkeypatch.setattr(server, "REC_DIR", rec_dir)
+    with server._MANAGERS_LOCK:
+        saved_managers = dict(server._USER_MANAGERS)
+        server._USER_MANAGERS.clear()
+    with server._SHARED_LIVE_LOCK:
+        saved_live = dict(server._SHARED_LIVE_STATUS)
+        server._SHARED_LIVE_STATUS.clear()
+    with server._RATE_LIMIT_LOCK:
+        server._RATE_LIMIT_BUCKETS.clear()
     server.init_db()
-    return TestClient(server.app)
+    try:
+        yield TestClient(server.app)
+    finally:
+        with server._MANAGERS_LOCK:
+            for mgr in server._USER_MANAGERS.values():
+                mgr.velocity_thread_running = False
+                for s in mgr.sessions.values():
+                    if s.chat_listener:
+                        s.chat_listener.stop()
+            server._USER_MANAGERS.clear()
+            server._USER_MANAGERS.update(saved_managers)
+        with server._SHARED_LIVE_LOCK:
+            server._SHARED_LIVE_STATUS.clear()
+            server._SHARED_LIVE_STATUS.update(saved_live)
 
 
 def test_first_launch(client):
@@ -36,9 +64,17 @@ def test_clip_editor_accepts_only_owned_video_files(tmp_path):
         with pytest.raises(server.HTTPException) as error:
             server._resolve_clip(root, 1, item.name if item != root else "")
         assert error.value.status_code == 404
+    for hidden_dir in ("_trash", "_exports", "_thumbs"):
+        sub = root / hidden_dir
+        sub.mkdir()
+        hidden_mp4 = sub / "hidden.mp4"
+        hidden_mp4.touch()
+        with pytest.raises(server.HTTPException) as err:
+            server._resolve_clip(root, 1, f"{hidden_dir}/hidden.mp4")
+        assert err.value.status_code == 404
 
 
-@pytest.mark.parametrize("values", [{"layout": "unknown"}, {"min_messages": 0}, {"whisper_model": "unknown"}])
+@pytest.mark.parametrize("values", [{"layout": "unknown"}, {"min_messages": 0}, {"whisper_model": "unknown"}, {"quality": "--config=evil"}])
 def test_invalid_stream_options(client, values):
     response = client.post("/api/start", json={"target": "example", **values})
     assert response.status_code == 422
@@ -56,3 +92,30 @@ def test_headlines_use_transcript_and_respect_saved_title(tmp_path):
     assert server.generate_eye_catching_title("studio", "money", captions) == "HERE'S THE WINNER!"
     captions.with_suffix(".title").write_text("My edit")
     assert server.generate_eye_catching_title("studio", "money", captions) == "MY EDIT"
+
+
+def test_deleted_active_creator_stays_deleted(client):
+    assert client.post("/api/creators", json={"name": "temp_creator", "handle": "temp_creator", "platform": "twitch"}).status_code == 200
+    assert client.post("/api/creators/select", json={"name": "temp_creator"}).status_code == 200
+    assert client.delete("/api/creators/temp_creator").status_code == 200
+    status = client.get("/api/status").json()
+    names = [c["name"] for c in status["creators"]]
+    assert "temp_creator" not in names
+    assert status["active_creator"] == ""
+
+
+def test_invalid_bearer_token_returns_401(client):
+    res = client.get("/api/status", headers={"Authorization": "Bearer invalid_token_123"})
+    assert res.status_code == 401
+
+
+def test_gemini_save_and_delete_resets_provider(client):
+    assert client.post("/api/settings/gemini", json={"api_key": "AIzaSyMockTest1234", "model": "gemini-1.5-flash"}).status_code == 200
+    ai = client.get("/api/settings/ai").json()
+    assert ai["provider"] == "gemini"
+    assert ai["has_saved_secret"] is True
+
+    assert client.delete("/api/settings/gemini").status_code == 200
+    ai_after = client.get("/api/settings/ai").json()
+    assert ai_after["provider"] == "builtin"
+    assert ai_after["has_saved_secret"] is False
