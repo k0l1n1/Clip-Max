@@ -137,6 +137,8 @@ _DB_LOCK = threading.RLock()
 def get_db():
     with _DB_LOCK:
         conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+        if os.name == "posix":
+            DB_PATH.chmod(0o600)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:
